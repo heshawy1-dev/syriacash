@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cairo", system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans Arabic", "Cairo", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --color-syria-dark: #003D28;
+  --color-syria-green: #008B45;
+  --color-syria-mint: #19D879;
+  --color-syria-red: #E53935;
+  --color-syria-canvas: #F4F7F6;
+  --color-syria-border: #E4ECE8;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    direction: rtl;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Seamless right-to-left marquee for the owner's red announcement banner */
+@keyframes syria-ticker-rtl {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-syria-ticker-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: syria-ticker-rtl 18s linear infinite;
+}
+
+.animate-syria-ticker-track:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-syria-ticker-track {
+    animation: none;
+    transform: none;
+  }
+}
