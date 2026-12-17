@@ -5,6 +5,7 @@ import {
   Ban,
   CheckCircle2,
   Clock,
+  Cloud,
   Crown,
   Eye,
   FileCheck2,
@@ -86,6 +87,15 @@ interface ModerationViewProps {
     attachmentName?: string;
   }) => void;
   onMarkAdminThreadRead: (targetEmail: string) => void;
+  cloudStatus: {
+    projectId: string;
+    databaseId: string;
+    userEmail: string | null;
+    ready: boolean;
+    connecting: boolean;
+  };
+  onConnectFirebase: () => void;
+  onDisconnectFirebase: () => void;
 }
 
 export const ModerationView: React.FC<ModerationViewProps> = ({
@@ -108,6 +118,9 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
   onRejectRecovery,
   onSendDirectAdminMessage,
   onMarkAdminThreadRead,
+  cloudStatus,
+  onConnectFirebase,
+  onDisconnectFirebase,
 }) => {
   const [adminEmail, setAdminEmail] = useState('');
   const [blockedEmail, setBlockedEmail] = useState('');
@@ -340,6 +353,80 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
       </section>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        {/* Firebase Cloud Sync & Database Configuration Status */}
+        <section
+          data-testid="firebase-cloud-panel"
+          className="rounded-2xl border border-[#CDE8D6] bg-white p-5 sm:p-6 lg:col-span-2"
+        >
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EAF7F0] text-[#008B45]">
+                <Cloud className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-display text-base font-extrabold text-[#003D28]">
+                    حالة قاعدة بيانات Firebase والمزامنة السحابية
+                  </h3>
+                  <span
+                    className={`rounded-lg px-2 py-0.5 text-[11px] font-extrabold ${
+                      cloudStatus.userEmail
+                        ? 'bg-[#ECFDF3] text-[#15803D]'
+                        : 'bg-[#F0F7F4] text-[#006837]'
+                    }`}
+                  >
+                    {cloudStatus.userEmail
+                      ? 'متصل ومفعّل للمزامنة'
+                      : cloudStatus.ready
+                      ? 'مهيأ وجاهز للربط'
+                      : 'جارٍ التحقق...'}
+                  </span>
+                </div>
+                <p className="text-xs text-[#546B62]">
+                  المشروع: <span className="font-mono font-semibold text-[#13241D]" dir="ltr">{cloudStatus.projectId}</span>
+                  {' · '}
+                  قاعدة البيانات:{' '}
+                  <span className="font-mono font-semibold text-[#13241D]" dir="ltr">
+                    {cloudStatus.databaseId}
+                  </span>
+                </p>
+                {cloudStatus.userEmail && (
+                  <p className="text-xs text-[#15803D]">
+                    الحساب السحابي المتصل:{' '}
+                    <span className="font-mono font-bold" dir="ltr">
+                      {cloudStatus.userEmail}
+                    </span>
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {cloudStatus.userEmail ? (
+                <button
+                  type="button"
+                  data-testid="disconnect-firebase-btn"
+                  disabled={cloudStatus.connecting}
+                  onClick={onDisconnectFirebase}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-4 py-2 text-xs font-extrabold text-[#B91C1C] transition-colors hover:bg-[#FEE2E2] disabled:opacity-60 whitespace-nowrap"
+                >
+                  {cloudStatus.connecting ? 'جارٍ التنفيذ...' : 'فصل الحساب السحابي'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="connect-firebase-btn"
+                  disabled={cloudStatus.connecting}
+                  onClick={onConnectFirebase}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl bg-[#008B45] px-4 py-2 text-xs font-extrabold text-white transition-colors hover:bg-[#007339] disabled:opacity-60 whitespace-nowrap"
+                >
+                  {cloudStatus.connecting ? 'جارٍ الربط...' : 'ربط حساب Firebase للمزامنة'}
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+
         {/* Admin-Held Login & Security Code Records + Admin-Only Account Recovery (Rules 1-4 & 21-24) */}
         <section
           data-testid="admin-recovery-section"

@@ -1,0 +1,66 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const rulesPath = path.resolve(process.cwd(), 'firestore.rules');
+const blueprintPath = path.resolve(process.cwd(), 'firebase-blueprint.json');
+const rules = fs.readFileSync(rulesPath, 'utf8');
+const blueprint = JSON.parse(fs.readFileSync(blueprintPath, 'utf8'));
+
+describe('Firestore Security Rules & Blueprint Invariants', () => {
+  it('enforces global default deny and email_verified authentication', () => {
+    assert.match(rules, /match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;/);
+    assert.match(rules, /function isSignedIn\(\)\s*\{\s*return request\.auth != null;\s*\}/);
+    assert.match(rules, /isSignedIn\(\) && request\.auth\.token\.email_verified == true/);
+  });
+
+  it('enforces strict Admin-only read/list privacy for support_tickets', () => {
+    const supportBlock = rules.slice(rules.indexOf('match /support_tickets/{ticketId}'));
+    assert.match(supportBlock, /allow get: if isValidId\(ticketId\) && isAdmin\(\);/);
+    assert.match(supportBlock, /allow list: if isAdmin\(\);/);
+    assert.match(supportBlock, /incoming\(\)\.status == 'جديدة'/);
+  });
+
+  it('enforces Admin-only approval and terminal state lock for recovery_requests', () => {
+    const recoveryBlock = rules.slice(rules.indexOf('match /recovery_requests/{requestId}'));
+    assert.match(recoveryBlock, /allow get: if isValidId\(requestId\) && isAdmin\(\);/);
+    assert.match(recoveryBlock, /allow list: if isAdmin\(\);/);
+    assert.match(recoveryBlock, /incoming\(\)\.status == 'قيد المراجعة'/);
+    assert.match(recoveryBlock, /existing\(\)\.status == 'قيد المراجعة'/);
+  });
+
+  it('prevents users from spoofing admin role or document requests in direct_messages', () => {
+    const chatBlock = rules.slice(rules.indexOf('match /direct_messages/{messageId}'));
+    assert.match(chatBlock, /incoming\(\)\.senderRole == 'user'/);
+    assert.match(chatBlock, /incoming\(\)\.isDocumentRequest == false/);
+    assert.match(chatBlock, /allow update: if false;/);
+  });
+
+  it('prevents balance or verification tampering on cloud_wallets', () => {
+    const walletBlock = rules.slice(rules.indexOf('match /cloud_wallets/{walletId}'));
+    assert.match(walletBlock, /incoming\(\)\.verified == false/);
+    assert.match(walletBlock, /incoming\(\)\.balance == 0/);
+    assert.match(walletBlock, /incoming\(\)\.verified == existing\(\)\.verified/);
+    assert.match(walletBlock, /incoming\(\)\.balance == existing\(\)\.balance/);
+  });
+
+  it('matches all 6 collections defined in firebase-blueprint.json', () => {
+    const expectedCollections = [
+      'admins',
+      'cloud_wallets',
+      'direct_messages',
+      'support_tickets',
+      'recovery_requests',
+      'system_config',
+    ];
+    const blueprintKeys = Object.keys(blueprint.firestore || {});
+    for (const col of expectedCollections) {
+      assert.ok(
+        blueprintKeys.some((k) => k === col || k.startsWith(`/${col}/`)),
+        `Missing ${col} in firebase-blueprint.json`
+      );
+      assert.ok(rules.includes(`match /${col}/`), `Missing match /${col}/ in firestore.rules`);
+    }
+  });
+});

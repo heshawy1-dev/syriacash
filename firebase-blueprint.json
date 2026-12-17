@@ -1,0 +1,294 @@
+{
+  "entities": {
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Authorized Syria Cash administrator record managed in Firestore.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "CloudWallet": {
+      "title": "CloudWallet",
+      "description": "User wallet profile and protected balance metadata stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "walletNumber": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 32,
+          "pattern": "^SC-[A-Z0-9\\-]{4,24}$"
+        },
+        "balance": {
+          "type": "number"
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "hasRecoveryCode": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "email",
+        "displayName",
+        "walletNumber",
+        "balance",
+        "verified",
+        "hasRecoveryCode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DirectAdminMessage": {
+      "title": "DirectAdminMessage",
+      "description": "Direct two-way message between Syria Cash administration and a specific user account.",
+      "type": "object",
+      "properties": {
+        "threadUserUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "threadUserEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["admin", "user"]
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "isDocumentRequest": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "threadUserUid",
+        "threadUserEmail",
+        "senderUid",
+        "senderRole",
+        "senderName",
+        "text",
+        "isDocumentRequest",
+        "createdAt"
+      ]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Private support inquiry visible strictly to administrators and never readable by users.",
+      "type": "object",
+      "properties": {
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "message": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 3000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["جديدة", "تمت المراجعة"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "senderUid",
+        "senderEmail",
+        "senderName",
+        "subject",
+        "message",
+        "status",
+        "createdAt"
+      ]
+    },
+    "RecoveryRequest": {
+      "title": "RecoveryRequest",
+      "description": "Admin-only account recovery request validated strictly against the user's saved security code hash.",
+      "type": "object",
+      "properties": {
+        "requesterUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "submittedCodeHash": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 128
+        },
+        "status": {
+          "type": "string",
+          "enum": ["قيد المراجعة", "تمت الاستعادة", "مرفوض"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "requesterUid",
+        "email",
+        "submittedCodeHash",
+        "status",
+        "createdAt"
+      ]
+    },
+    "SystemConfig": {
+      "title": "SystemConfig",
+      "description": "Global service availability flags and announcements managed strictly by administrators.",
+      "type": "object",
+      "properties": {
+        "phoneBalanceEnabled": {
+          "type": "boolean"
+        },
+        "billPaymentEnabled": {
+          "type": "boolean"
+        },
+        "announcement": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "phoneBalanceEnabled",
+        "billPaymentEnabled",
+        "announcement",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Trusted administrator directory for RBAC enforcement."
+    },
+    "/cloud_wallets/{walletId}": {
+      "schema": { "$ref": "#/entities/CloudWallet" },
+      "description": "User wallet profile synced on Firebase Firestore; readable/writable only by owner or admin."
+    },
+    "/direct_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectAdminMessage" },
+      "description": "Direct two-way messages between admins and a specific user."
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Private support messages; users may create only, and only admins may read or update."
+    },
+    "/recovery_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/RecoveryRequest" },
+      "description": "Account recovery requests processed strictly by administrators."
+    },
+    "/system_config/{configId}": {
+      "schema": { "$ref": "#/entities/SystemConfig" },
+      "description": "System-wide service activation switches and notices managed by admins."
+    }
+  }
+}

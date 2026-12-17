@@ -86,7 +86,17 @@ import {
   unblockAccountLocal,
   updateRecoverySecurityCode,
 } from './lib/walletState';
-
+import {
+  CLOUD_DATABASE_ID,
+  CLOUD_PROJECT_ID,
+  pushDirectMessageToCloud,
+  pushRecoveryRequestToCloud,
+  pushSupportTicketToCloud,
+  signInWithFirebase,
+  signOutFirebase,
+  subscribeCloudAuth,
+  syncWalletSnapshotToCloud,
+} from './lib/firebase';
 type MainTab = 'home' | 'wallet' | 'services' | 'notifications' | 'more';
 
 const TAB_TITLES: Record<MainTab, string> = {
@@ -118,11 +128,22 @@ export default function App() {
   const [subFlow, setSubFlow] = useState<SubFlow>(null);
   const [transferInitialWallet, setTransferInitialWallet] = useState<string>('');
   const [scannerReturnTo, setScannerReturnTo] = useState<'tab' | 'transfer'>('tab');
+  const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
+  const [cloudAuthReady, setCloudAuthReady] = useState(false);
+  const [cloudConnecting, setCloudConnecting] = useState(false);
   const [toast, setToast] = useState<{
     id: number;
     text: string;
     tone: 'info' | 'error';
   } | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = subscribeCloudAuth((firebaseUser) => {
+      setCloudUserEmail(firebaseUser?.email ?? null);
+      setCloudAuthReady(true);
+    });
+    return () => unsubscribe();
+  }, []);
 
   useEffect(() => {
     savePersistedState(state);
@@ -177,6 +198,14 @@ export default function App() {
   }): { ok: boolean; message: string } => {
     const res = submitAccountRecoveryRequest(state, params);
     setState(res.state);
+    const createdReq = res.state.recoveryRequests[0];
+    if (res.ok && cloudAuthReady && cloudUserEmail && createdReq) {
+      void pushRecoveryRequestToCloud({
+        id: createdReq.id,
+        email: createdReq.email,
+        submittedCodeHash: createdReq.submittedCodeHash,
+      }).catch(() => {});
+    }
     return {
       ok: res.ok,
       message:
@@ -294,6 +323,16 @@ export default function App() {
     const res = submitSupportTicketLocal(state, params);
     if (!res.ok) return res.message ?? 'تعذر إرسال الرسالة';
     setState(res.state);
+    const createdTicket = res.state.supportTickets[0];
+    if (cloudAuthReady && cloudUserEmail && createdTicket) {
+      void pushSupportTicketToCloud({
+        id: createdTicket.id,
+        senderEmail: createdTicket.senderEmail,
+        senderName: createdTicket.senderName,
+        subject: createdTicket.subject,
+        message: createdTicket.message,
+      }).catch(() => {});
+    }
     if (res.message) showToast(res.message);
     return null;
   };
@@ -322,6 +361,17 @@ export default function App() {
   }) => {
     const res = sendDirectAdminMessage(state, params);
     setState(res.state);
+    const latestMsg = res.state.directMessages[res.state.directMessages.length - 1];
+    if (res.ok && cloudAuthReady && cloudUserEmail && latestMsg) {
+      void pushDirectMessageToCloud({
+        id: latestMsg.id,
+        threadUserEmail: latestMsg.threadUserEmail,
+        senderRole: latestMsg.senderRole,
+        senderName: latestMsg.senderName,
+        text: latestMsg.text,
+        isDocumentRequest: latestMsg.isDocumentRequest,
+      }).catch(() => {});
+    }
     if (res.message) showToast(res.message, res.ok ? 'info' : 'error');
   };
 
@@ -333,6 +383,17 @@ export default function App() {
     const res = sendDirectUserReply(state, params);
     if (!res.ok) return res.message ?? 'تعذر إرسال الرد.';
     setState(res.state);
+    const latestMsg = res.state.directMessages[res.state.directMessages.length - 1];
+    if (cloudAuthReady && cloudUserEmail && latestMsg) {
+      void pushDirectMessageToCloud({
+        id: latestMsg.id,
+        threadUserEmail: latestMsg.threadUserEmail,
+        senderRole: latestMsg.senderRole,
+        senderName: latestMsg.senderName,
+        text: latestMsg.text,
+        isDocumentRequest: latestMsg.isDocumentRequest,
+      }).catch(() => {});
+    }
     if (res.message) showToast(res.message);
     return null;
   };
@@ -434,6 +495,41 @@ export default function App() {
   const handleMarkNotificationsRead = () => {
     setState((prev) => markAllNoticesRead(prev));
     showToast('تم تحديد جميع الإشعارات كمقروءة');
+  };
+
+  const handleConnectFirebase = async () => {
+    const current = getCurrentUser(state);
+    setCloudConnecting(true);
+    try {
+      const firebaseUser = await signInWithFirebase();
+      if (current) {
+        await syncWalletSnapshotToCloud({
+          email: current.email,
+          displayName: current.displayName,
+          walletNumber: current.walletNumber,
+          balance: current.balance,
+          verified: current.verified,
+          hasRecoveryCode: Boolean(current.recoveryCodeHash && current.recoveryCodeSalt),
+        }).catch(() => {});
+      }
+      showToast(`تم ربط المزامنة السحابية بنجاح (${firebaseUser.email ?? 'Firebase'})`);
+    } catch {
+      showToast('تعذر إتمام تسجيل الدخول السحابي عبر Firebase', 'error');
+    } finally {
+      setCloudConnecting(false);
+    }
+  };
+
+  const handleDisconnectFirebase = async () => {
+    setCloudConnecting(true);
+    try {
+      await signOutFirebase();
+      showToast('تم فصل الربط السحابي مع Firebase');
+    } catch {
+      showToast('تعذر فصل الربط السحابي', 'error');
+    } finally {
+      setCloudConnecting(false);
+    }
   };
 
   const user = getCurrentUser(state);
@@ -747,6 +843,15 @@ export default function App() {
                   onRejectRecovery={handleRejectRecovery}
                   onSendDirectAdminMessage={handleSendDirectAdminMessage}
                   onMarkAdminThreadRead={handleMarkAdminThreadRead}
+                  cloudStatus={{
+                    projectId: CLOUD_PROJECT_ID,
+                    databaseId: CLOUD_DATABASE_ID,
+                    userEmail: cloudUserEmail,
+                    ready: cloudAuthReady,
+                    connecting: cloudConnecting,
+                  }}
+                  onConnectFirebase={handleConnectFirebase}
+                  onDisconnectFirebase={handleDisconnectFirebase}
                 />
               ) : subFlow === 'account-details' ? (
                 <AccountDetailsView

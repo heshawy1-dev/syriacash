@@ -1,0 +1,341 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net — default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core helper primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'heshawy1@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isNonEmptyString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidEmail(val) {
+      return val is string && val.size() >= 5 && val.size() <= 160 && val.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isValidWalletNumber(val) {
+      return val is string && val.size() >= 7 && val.size() <= 32 && val.matches('^SC-[A-Z0-9\\-]{4,24}$');
+    }
+
+    // 1. Admins (/admins/{adminId})
+    function isValidAdminMember(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']) &&
+        isValidId(data.uid) &&
+        isValidEmail(data.email) &&
+        data.role in ['owner', 'admin'] &&
+        data.createdAt is timestamp;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isVerifiedUser() && (adminId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(adminId) &&
+        isAdmin() &&
+        isValidAdminMember(incoming()) &&
+        incoming().uid == adminId &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(adminId) &&
+        isAdmin() &&
+        isValidAdminMember(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
+      allow delete: if isValidId(adminId) && isAdmin();
+    }
+
+    // 2. Cloud Wallets (/cloud_wallets/{walletId}) — Strict PII & Balance Isolation
+    function isValidCloudWallet(data) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'email',
+          'displayName',
+          'walletNumber',
+          'balance',
+          'verified',
+          'hasRecoveryCode',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid',
+          'email',
+          'displayName',
+          'walletNumber',
+          'balance',
+          'verified',
+          'hasRecoveryCode',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        isValidEmail(data.email) &&
+        isNonEmptyString(data.displayName, 2, 120) &&
+        isValidWalletNumber(data.walletNumber) &&
+        data.balance is number &&
+        data.balance >= 0 &&
+        data.verified is bool &&
+        data.hasRecoveryCode is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /cloud_wallets/{walletId} {
+      allow get: if isValidId(walletId) && isVerifiedUser() && (walletId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(walletId) &&
+        isVerifiedUser() &&
+        isValidCloudWallet(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        walletId == request.auth.uid &&
+        incoming().verified == false &&
+        incoming().balance == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(walletId) &&
+        isVerifiedUser() &&
+        isValidCloudWallet(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            walletId == request.auth.uid &&
+            incoming().email == existing().email &&
+            incoming().walletNumber == existing().walletNumber &&
+            incoming().verified == existing().verified &&
+            incoming().balance == existing().balance &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'hasRecoveryCode', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 3. Direct Admin-User Chat (/direct_messages/{messageId})
+    function isValidDirectMessage(data) {
+      return data.keys().hasAll([
+          'threadUserUid',
+          'threadUserEmail',
+          'senderUid',
+          'senderRole',
+          'senderName',
+          'text',
+          'isDocumentRequest',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'threadUserUid',
+          'threadUserEmail',
+          'senderUid',
+          'senderRole',
+          'senderName',
+          'text',
+          'isDocumentRequest',
+          'createdAt'
+        ]) &&
+        isValidId(data.threadUserUid) &&
+        isValidEmail(data.threadUserEmail) &&
+        isValidId(data.senderUid) &&
+        data.senderRole in ['admin', 'user'] &&
+        isNonEmptyString(data.senderName, 2, 120) &&
+        isNonEmptyString(data.text, 1, 2000) &&
+        data.isDocumentRequest is bool &&
+        data.createdAt is timestamp;
+    }
+
+    match /direct_messages/{messageId} {
+      allow get: if isValidId(messageId) &&
+        isVerifiedUser() &&
+        (existing().threadUserUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (existing().threadUserUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(messageId) &&
+        isVerifiedUser() &&
+        isValidDirectMessage(incoming()) &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (
+          (isAdmin() && incoming().senderRole == 'admin') ||
+          (
+            incoming().senderRole == 'user' &&
+            incoming().isDocumentRequest == false &&
+            incoming().threadUserUid == request.auth.uid
+          )
+        );
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 4. Support Tickets (/support_tickets/{ticketId}) — Strict Admin-Only Read Privacy (Rules 8-10)
+    function isValidSupportTicket(data) {
+      return data.keys().hasAll([
+          'senderUid',
+          'senderEmail',
+          'senderName',
+          'subject',
+          'message',
+          'status',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'senderUid',
+          'senderEmail',
+          'senderName',
+          'subject',
+          'message',
+          'status',
+          'createdAt'
+        ]) &&
+        isValidId(data.senderUid) &&
+        isValidEmail(data.senderEmail) &&
+        isNonEmptyString(data.senderName, 2, 120) &&
+        isNonEmptyString(data.subject, 2, 160) &&
+        isNonEmptyString(data.message, 2, 3000) &&
+        data.status in ['جديدة', 'تمت المراجعة'] &&
+        data.createdAt is timestamp;
+    }
+
+    match /support_tickets/{ticketId} {
+      allow get: if isValidId(ticketId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(ticketId) &&
+        isVerifiedUser() &&
+        isValidSupportTicket(incoming()) &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().status == 'جديدة' &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(ticketId) &&
+        isAdmin() &&
+        isValidSupportTicket(incoming()) &&
+        incoming().senderUid == existing().senderUid &&
+        incoming().senderEmail == existing().senderEmail &&
+        incoming().senderName == existing().senderName &&
+        incoming().subject == existing().subject &&
+        incoming().message == existing().message &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if false;
+    }
+
+    // 5. Account Recovery Requests (/recovery_requests/{requestId}) — Admin-Only Processing & Terminal Lock
+    function isValidRecoveryRequest(data) {
+      return data.keys().hasAll([
+          'requesterUid',
+          'email',
+          'submittedCodeHash',
+          'status',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'requesterUid',
+          'email',
+          'submittedCodeHash',
+          'status',
+          'createdAt'
+        ]) &&
+        isValidId(data.requesterUid) &&
+        isValidEmail(data.email) &&
+        isNonEmptyString(data.submittedCodeHash, 32, 128) &&
+        data.status in ['قيد المراجعة', 'تمت الاستعادة', 'مرفوض'] &&
+        data.createdAt is timestamp;
+    }
+
+    match /recovery_requests/{requestId} {
+      allow get: if isValidId(requestId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(requestId) &&
+        isVerifiedUser() &&
+        isValidRecoveryRequest(incoming()) &&
+        incoming().requesterUid == request.auth.uid &&
+        incoming().status == 'قيد المراجعة' &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(requestId) &&
+        isAdmin() &&
+        isValidRecoveryRequest(incoming()) &&
+        existing().status == 'قيد المراجعة' &&
+        incoming().requesterUid == existing().requesterUid &&
+        incoming().email == existing().email &&
+        incoming().submittedCodeHash == existing().submittedCodeHash &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if false;
+    }
+
+    // 6. System Configuration (/system_config/{configId}) — Admin-Controlled Services
+    function isValidSystemConfig(data) {
+      return data.keys().hasAll([
+          'phoneBalanceEnabled',
+          'billPaymentEnabled',
+          'announcement',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'phoneBalanceEnabled',
+          'billPaymentEnabled',
+          'announcement',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.phoneBalanceEnabled is bool &&
+        data.billPaymentEnabled is bool &&
+        data.announcement is string &&
+        data.announcement.size() <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /system_config/{configId} {
+      allow get: if isValidId(configId) && isVerifiedUser();
+      allow list: if isAdmin();
+      allow create: if isValidId(configId) &&
+        isAdmin() &&
+        isValidSystemConfig(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(configId) &&
+        isAdmin() &&
+        isValidSystemConfig(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'phoneBalanceEnabled',
+          'billPaymentEnabled',
+          'announcement',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+  }
+}
