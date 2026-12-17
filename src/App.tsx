@@ -16,7 +16,6 @@ import {
 import {
   AboutView,
   AccountDetailsView,
-  IdentityFormView,
   SecurityView,
   SupportView,
 } from './components/AccountPages';
@@ -43,7 +42,6 @@ import {
   SERVICE_OUT_OF_SERVICE_LABEL,
   STORAGE_KEY,
   TelecomNetwork,
-  UserIdentityProfile,
   WalletStoreState,
   addAdminRole,
   addCompanyApiIntegration,
@@ -66,7 +64,10 @@ import {
   markDirectMessagesRead,
   markSupportTicketReviewedLocal,
   mergeCloudRegistrationRequests,
+  mergeCloudWalletAccounts,
+  mergeCloudWalletTransactions,
   mergeCrossTabWalletState,
+  normalizeEmail,
   payBillLocal,
   publishAnnouncementLocal,
   rejectAccountRecoveryByAdmin,
@@ -74,10 +75,8 @@ import {
   removeAdminRole,
   removeCompanyApiIntegration,
   savePersistedState,
-  saveUserIdentityProfile,
   sendDirectAdminMessage,
   sendDirectUserReply,
-  setAccountVerifiedLocal,
   setServiceAvailabilityLocal,
   submitAccountRecoveryRequest,
   submitGuestSupportTicket,
@@ -91,17 +90,20 @@ import {
   verifyPersistedEnvelope,
 } from './lib/walletState';
 import {
-  CLOUD_DATABASE_ID,
-  CLOUD_PROJECT_ID,
+  claimEmailInCloud,
+  isEmailClaimedInCloud,
   pushDirectMessageToCloud,
   pushRecoveryRequestToCloud,
   pushRegistrationRequestToCloud,
   pushSupportTicketToCloud,
   signInWithFirebase,
-  signOutFirebase,
   subscribeCloudAuth,
   subscribeRegistrationRequestsFromCloud,
+  subscribeWalletAccountsFromCloud,
+  subscribeWalletTransactionsFromCloud,
+  syncWalletAccountToCloud,
   syncWalletSnapshotToCloud,
+  syncWalletTransactionToCloud,
   updateRegistrationDecisionInCloud,
 } from './lib/firebase';
 type MainTab = 'home' | 'wallet' | 'services' | 'notifications' | 'more';
@@ -122,7 +124,6 @@ const FLOW_TITLES: Record<Exclude<SubFlow, null>, string> = {
   'qr-scanner': 'مسح رمز QR',
   moderation: 'لوحة الإدارة',
   'account-details': 'البيانات الشخصية',
-  identity: 'توثيق الحساب',
   security: 'الأمان والحماية',
   support: 'المساعدة والدعم',
   'admin-chat': 'محادثة الإدارة',
@@ -137,7 +138,6 @@ export default function App() {
   const [scannerReturnTo, setScannerReturnTo] = useState<'tab' | 'transfer'>('tab');
   const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
   const [cloudAuthReady, setCloudAuthReady] = useState(false);
-  const [cloudConnecting, setCloudConnecting] = useState(false);
   const [toast, setToast] = useState<{
     id: number;
     text: string;
@@ -156,13 +156,29 @@ export default function App() {
 
   useEffect(() => {
     if (!cloudAuthReady || !cloudUserEmail) return;
-    const unsubscribe = subscribeRegistrationRequestsFromCloud({
+    const unsubscribeRegs = subscribeRegistrationRequestsFromCloud({
       asAdmin: isModeratorSignedIn,
       onData: (records) => {
         setState((prev) => mergeCloudRegistrationRequests(prev, records));
       },
     });
-    return () => unsubscribe();
+    const unsubscribeAccounts = subscribeWalletAccountsFromCloud({
+      asAdmin: isModeratorSignedIn,
+      onData: (records) => {
+        setState((prev) => mergeCloudWalletAccounts(prev, records));
+      },
+    });
+    const unsubscribeTxs = subscribeWalletTransactionsFromCloud({
+      asAdmin: isModeratorSignedIn,
+      onData: (records) => {
+        setState((prev) => mergeCloudWalletTransactions(prev, records));
+      },
+    });
+    return () => {
+      unsubscribeRegs();
+      unsubscribeAccounts();
+      unsubscribeTxs();
+    };
   }, [cloudAuthReady, cloudUserEmail, isModeratorSignedIn]);
 
   useEffect(() => {
@@ -206,6 +222,30 @@ export default function App() {
     setToast(null);
     return null;
   };
+
+  const handleCheckCloudEmailAvailable = useCallback(
+    async (emailToCheck: string): Promise<boolean> => {
+      const normalized = normalizeEmail(emailToCheck);
+      if (!normalized || !normalized.includes('@')) return true;
+      if (state.accounts[normalized]) return false;
+      const existingReq = state.registrationRequests.find(
+        (req) =>
+          req.email === normalized &&
+          (req.status === 'قيد المراجعة' || req.status === 'مقبول')
+      );
+      if (existingReq) return false;
+      if (cloudAuthReady && cloudUserEmail) {
+        try {
+          const claimed = await isEmailClaimedInCloud(normalized);
+          if (claimed) return false;
+        } catch {
+          return true;
+        }
+      }
+      return true;
+    },
+    [state.accounts, state.registrationRequests, cloudAuthReady, cloudUserEmail]
+  );
 
   const handleSubmitRegistrationRequest = (params: {
     email: string;
@@ -273,6 +313,10 @@ export default function App() {
   ): { ok: boolean; message: string } => {
     const res = changePasswordLocal(state, current, next);
     setState(res.state);
+    const updated = getCurrentUser(res.state);
+    if (res.ok && cloudAuthReady && cloudUserEmail && updated) {
+      void syncWalletAccountToCloud(updated).catch(() => {});
+    }
     return {
       ok: res.ok,
       message: res.message ?? (res.ok ? 'تم تغيير كلمة السر بنجاح' : 'تعذر التغيير'),
@@ -285,6 +329,10 @@ export default function App() {
   }): { ok: boolean; message: string } => {
     const res = updateRecoverySecurityCode(state, params);
     setState(res.state);
+    const updated = getCurrentUser(res.state);
+    if (res.ok && cloudAuthReady && cloudUserEmail && updated) {
+      void syncWalletAccountToCloud(updated).catch(() => {});
+    }
     const msg = res.message ?? (res.ok ? 'تم تحديث رمز الأمان بنجاح' : 'تعذر التحديث');
     if (res.ok) showToast(msg);
     return { ok: res.ok, message: msg };
@@ -302,6 +350,35 @@ export default function App() {
     const res = transferFunds(state, walletNumber, amount);
     if (!res.ok) return res.message ?? 'تعذر تنفيذ العملية';
     setState(res.state);
+    if (cloudAuthReady && cloudUserEmail) {
+      const updatedSender = getCurrentUser(res.state);
+      const targetUpper = walletNumber.trim().toUpperCase();
+      const updatedRecipient = Object.values(res.state.accounts).find(
+        (a) => a.walletNumber.toUpperCase() === targetUpper
+      );
+      const recipientTx = res.state.transactions[0];
+      const senderTx = res.state.transactions[1];
+      if (updatedSender) {
+        void syncWalletAccountToCloud(updatedSender).catch(() => {});
+        if (senderTx) {
+          void syncWalletTransactionToCloud(
+            senderTx,
+            updatedSender.email,
+            updatedRecipient?.email || ''
+          ).catch(() => {});
+        }
+      }
+      if (updatedRecipient) {
+        void syncWalletAccountToCloud(updatedRecipient).catch(() => {});
+        if (recipientTx && updatedSender) {
+          void syncWalletTransactionToCloud(
+            recipientTx,
+            updatedSender.email,
+            updatedRecipient.email
+          ).catch(() => {});
+        }
+      }
+    }
     setTransferInitialWallet('');
     setSubFlow(null);
     setTab('home');
@@ -317,6 +394,16 @@ export default function App() {
     const res = payBillLocal(state, params);
     if (!res.ok) return res.message ?? 'تعذر الدفع';
     setState(res.state);
+    if (cloudAuthReady && cloudUserEmail) {
+      const updatedAccount = getCurrentUser(res.state);
+      const latestTx = res.state.transactions[0];
+      if (updatedAccount) {
+        void syncWalletAccountToCloud(updatedAccount).catch(() => {});
+        if (latestTx) {
+          void syncWalletTransactionToCloud(latestTx, updatedAccount.email).catch(() => {});
+        }
+      }
+    }
     setSubFlow(null);
     setTab('wallet');
     if (res.message) showToast(res.message);
@@ -331,23 +418,20 @@ export default function App() {
     const res = topUpPhoneLocal(state, params);
     if (!res.ok) return res.message ?? 'تعذر تعبئة رصيد الهاتف';
     setState(res.state);
+    if (cloudAuthReady && cloudUserEmail) {
+      const updatedAccount = getCurrentUser(res.state);
+      const latestTx = res.state.transactions[0];
+      if (updatedAccount) {
+        void syncWalletAccountToCloud(updatedAccount).catch(() => {});
+        if (latestTx) {
+          void syncWalletTransactionToCloud(latestTx, updatedAccount.email).catch(() => {});
+        }
+      }
+    }
     setSubFlow(null);
     setTab('wallet');
     if (res.message) showToast(res.message);
     return null;
-  };
-
-  const handleSaveIdentity = (
-    profile: UserIdentityProfile
-  ): { ok: boolean; message: string } => {
-    const res = saveUserIdentityProfile(state, profile);
-    setState(res.state);
-    if (res.ok) {
-      setSubFlow(null);
-    }
-    const msg = res.message ?? (res.ok ? 'تم حفظ بيانات التوثيق بنجاح' : 'تعذر التوثيق');
-    showToast(msg, res.ok ? 'info' : 'error');
-    return { ok: res.ok, message: msg };
   };
 
   const handleSubmitSupport = (params: {
@@ -379,6 +463,13 @@ export default function App() {
       overrideNewPassword,
     });
     setState(res.state);
+    if (res.ok && cloudAuthReady && cloudUserEmail) {
+      const req = res.state.recoveryRequests.find((r) => r.id === requestId);
+      const updated = req ? res.state.accounts[req.email] : undefined;
+      if (updated) {
+        void syncWalletAccountToCloud(updated).catch(() => {});
+      }
+    }
     if (res.message) showToast(res.message, res.ok ? 'info' : 'error');
   };
 
@@ -445,30 +536,40 @@ export default function App() {
   const handleAddAdmin = (email: string) => {
     const res = addAdminRole(state, email);
     setState(res.state);
+    const updated = res.state.accounts[normalizeEmail(email)];
+    if (res.ok && cloudAuthReady && cloudUserEmail && updated) {
+      void syncWalletAccountToCloud(updated).catch(() => {});
+    }
     if (res.message) showToast(res.message, res.ok ? 'info' : 'error');
   };
 
   const handleRemoveAdmin = (email: string) => {
     const res = removeAdminRole(state, email);
     setState(res.state);
-    if (res.message) showToast(res.message, res.ok ? 'info' : 'error');
-  };
-
-  const handleSetVerified = (email: string, verified: boolean) => {
-    const res = setAccountVerifiedLocal(state, email, verified);
-    setState(res.state);
+    const updated = res.state.accounts[normalizeEmail(email)];
+    if (res.ok && cloudAuthReady && cloudUserEmail && updated) {
+      void syncWalletAccountToCloud(updated).catch(() => {});
+    }
     if (res.message) showToast(res.message, res.ok ? 'info' : 'error');
   };
 
   const handleBlockAccount = (email: string) => {
     const res = blockAccountLocal(state, email);
     setState(res.state);
+    const updated = res.state.accounts[normalizeEmail(email)];
+    if (res.ok && cloudAuthReady && cloudUserEmail && updated) {
+      void syncWalletAccountToCloud(updated).catch(() => {});
+    }
     if (res.message) showToast(res.message, res.ok ? 'info' : 'error');
   };
 
   const handleUnblockAccount = (email: string) => {
     const res = unblockAccountLocal(state, email);
     setState(res.state);
+    const updated = res.state.accounts[normalizeEmail(email)];
+    if (res.ok && cloudAuthReady && cloudUserEmail && updated) {
+      void syncWalletAccountToCloud(updated).catch(() => {});
+    }
     if (res.message) showToast(res.message, res.ok ? 'info' : 'error');
   };
 
@@ -528,6 +629,10 @@ export default function App() {
         reviewedBy: approvedReq?.reviewedBy || 'مالك سوريا كاش',
         walletNumber: createdAccount?.walletNumber || '',
       }).catch(() => {});
+      if (createdAccount) {
+        void syncWalletAccountToCloud(createdAccount, approvedReq?.requesterUid).catch(() => {});
+        void claimEmailInCloud(createdAccount.email, approvedReq?.requesterUid).catch(() => {});
+      }
     }
     if (res.message) showToast(res.message, res.ok ? 'info' : 'error');
   };
@@ -554,10 +659,11 @@ export default function App() {
 
   const handleConnectFirebase = async () => {
     const current = getCurrentUser(state);
-    setCloudConnecting(true);
     try {
-      const firebaseUser = await signInWithFirebase();
+      await signInWithFirebase();
       if (current) {
+        await claimEmailInCloud(current.email).catch(() => {});
+        await syncWalletAccountToCloud(current).catch(() => {});
         await syncWalletSnapshotToCloud({
           email: current.email,
           displayName: current.displayName,
@@ -567,23 +673,9 @@ export default function App() {
           hasRecoveryCode: Boolean(current.recoveryCodeHash && current.recoveryCodeSalt),
         }).catch(() => {});
       }
-      showToast(`تم ربط المزامنة السحابية بنجاح (${firebaseUser.email ?? 'Firebase'})`);
+      showToast('تم تفعيل الحفظ والاستعادة السحابية لمحفظتك بنجاح');
     } catch {
-      showToast('تعذر إتمام تسجيل الدخول السحابي عبر Firebase', 'error');
-    } finally {
-      setCloudConnecting(false);
-    }
-  };
-
-  const handleDisconnectFirebase = async () => {
-    setCloudConnecting(true);
-    try {
-      await signOutFirebase();
-      showToast('تم فصل الربط السحابي مع Firebase');
-    } catch {
-      showToast('تعذر فصل الربط السحابي', 'error');
-    } finally {
-      setCloudConnecting(false);
+      showToast('تعذر إتمام ربط الحفظ السحابي للمحفظة', 'error');
     }
   };
 
@@ -596,6 +688,7 @@ export default function App() {
           state={state}
           onSyncState={setState}
           onLogin={handleLogin}
+          onCheckCloudEmailAvailable={handleCheckCloudEmailAvailable}
           onSubmitRegistrationRequest={handleSubmitRegistrationRequest}
           onSubmitRecoveryRequest={handleSubmitRecoveryRequest}
           onSubmitGuestSupport={handleSubmitGuestSupport}
@@ -885,7 +978,6 @@ export default function App() {
                   onBack={() => setSubFlow(null)}
                   onAddAdmin={handleAddAdmin}
                   onRemoveAdmin={handleRemoveAdmin}
-                  onSetVerified={handleSetVerified}
                   onBlockAccount={handleBlockAccount}
                   onUnblockAccount={handleUnblockAccount}
                   onPublishAnnouncement={handlePublishAnnouncement}
@@ -900,27 +992,11 @@ export default function App() {
                   onRejectRecovery={handleRejectRecovery}
                   onSendDirectAdminMessage={handleSendDirectAdminMessage}
                   onMarkAdminThreadRead={handleMarkAdminThreadRead}
-                  cloudStatus={{
-                    projectId: CLOUD_PROJECT_ID,
-                    databaseId: CLOUD_DATABASE_ID,
-                    userEmail: cloudUserEmail,
-                    ready: cloudAuthReady,
-                    connecting: cloudConnecting,
-                  }}
-                  onConnectFirebase={handleConnectFirebase}
-                  onDisconnectFirebase={handleDisconnectFirebase}
                 />
               ) : subFlow === 'account-details' ? (
                 <AccountDetailsView
                   user={user}
                   onBack={() => setSubFlow(null)}
-                  onOpenIdentity={() => setSubFlow('identity')}
-                />
-              ) : subFlow === 'identity' ? (
-                <IdentityFormView
-                  user={user}
-                  onBack={() => setSubFlow(null)}
-                  onSaveIdentity={handleSaveIdentity}
                 />
               ) : subFlow === 'security' ? (
                 <SecurityView

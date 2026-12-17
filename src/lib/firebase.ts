@@ -24,9 +24,15 @@ import {
   where,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import type {
-  CloudRegistrationRecord,
-  PendingRegistrationRequest,
+import {
+  type CloudRegistrationRecord,
+  type CloudWalletAccountRecord,
+  type CloudWalletTxRecord,
+  type PendingRegistrationRequest,
+  type WalletAccount,
+  type WalletTransaction,
+  normalizeEmail,
+  sha256Hex,
 } from './walletState';
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
@@ -34,9 +40,6 @@ const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 // CRITICAL: Pass firestoreDatabaseId explicitly to connect to the provisioned Enterprise database.
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
-
-export const CLOUD_PROJECT_ID = firebaseConfig.projectId;
-export const CLOUD_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
 
 export enum OperationType {
   CREATE = 'create',
@@ -104,6 +107,14 @@ if (typeof window !== 'undefined') {
   void testConnection();
 }
 
+export function computeAccountKey(email: string): string {
+  return `acc_${sha256Hex(normalizeEmail(email)).slice(0, 32)}`;
+}
+
+export function computeEmailRegistryId(email: string): string {
+  return `reg_${sha256Hex(normalizeEmail(email)).slice(0, 32)}`;
+}
+
 export function subscribeCloudAuth(cb: (user: User | null) => void): () => void {
   return onAuthStateChanged(auth, cb);
 }
@@ -127,7 +138,7 @@ export async function syncWalletSnapshotToCloud(payload: {
   hasRecoveryCode: boolean;
 }): Promise<void> {
   const user = auth.currentUser;
-  if (!user) return;
+  if (!user || !user.emailVerified) return;
   const path = `cloud_wallets/${user.uid}`;
   try {
     const ref = doc(db, 'cloud_wallets', user.uid);
@@ -141,7 +152,7 @@ export async function syncWalletSnapshotToCloud(payload: {
     } else {
       await setDoc(ref, {
         ownerUid: user.uid,
-        email: payload.email.slice(0, 160),
+        email: normalizeEmail(payload.email).slice(0, 160),
         displayName: payload.displayName.slice(0, 120),
         walletNumber: payload.walletNumber.slice(0, 32),
         balance: 0,
@@ -164,13 +175,13 @@ export async function pushSupportTicketToCloud(payload: {
   message: string;
 }): Promise<void> {
   const user = auth.currentUser;
-  if (!user) return;
+  if (!user || !user.emailVerified) return;
   const safeId = payload.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || `t_${Date.now()}`;
   const path = `support_tickets/${safeId}`;
   try {
     await setDoc(doc(db, 'support_tickets', safeId), {
       senderUid: user.uid,
-      senderEmail: payload.senderEmail.slice(0, 160),
+      senderEmail: normalizeEmail(payload.senderEmail).slice(0, 160),
       senderName: payload.senderName.slice(0, 120),
       subject: payload.subject.slice(0, 160),
       message: payload.message.slice(0, 3000),
@@ -188,13 +199,13 @@ export async function pushRecoveryRequestToCloud(payload: {
   submittedCodeHash: string;
 }): Promise<void> {
   const user = auth.currentUser;
-  if (!user) return;
+  if (!user || !user.emailVerified) return;
   const safeId = payload.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || `r_${Date.now()}`;
   const path = `recovery_requests/${safeId}`;
   try {
     await setDoc(doc(db, 'recovery_requests', safeId), {
       requesterUid: user.uid,
-      email: payload.email.slice(0, 160),
+      email: normalizeEmail(payload.email).slice(0, 160),
       submittedCodeHash: payload.submittedCodeHash.slice(0, 128),
       status: 'قيد المراجعة',
       createdAt: serverTimestamp(),
@@ -213,13 +224,13 @@ export async function pushDirectMessageToCloud(payload: {
   isDocumentRequest: boolean;
 }): Promise<void> {
   const user = auth.currentUser;
-  if (!user) return;
+  if (!user || !user.emailVerified) return;
   const safeId = payload.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || `m_${Date.now()}`;
   const path = `direct_messages/${safeId}`;
   try {
     await setDoc(doc(db, 'direct_messages', safeId), {
       threadUserUid: user.uid,
-      threadUserEmail: payload.threadUserEmail.slice(0, 160),
+      threadUserEmail: normalizeEmail(payload.threadUserEmail).slice(0, 160),
       senderUid: user.uid,
       senderRole: payload.senderRole,
       senderName: payload.senderName.slice(0, 120),
@@ -252,6 +263,432 @@ export async function isCurrentCloudAdmin(): Promise<boolean> {
   }
 }
 
+export async function isEmailClaimedInCloud(email: string): Promise<boolean> {
+  const user = auth.currentUser;
+  const normalized = normalizeEmail(email);
+  if (!user || !user.emailVerified || !normalized || !normalized.includes('@')) {
+    return false;
+  }
+  const emailHash = computeEmailRegistryId(normalized);
+  const path = `email_registry/${emailHash}`;
+  try {
+    const snap = await getDoc(doc(db, 'email_registry', emailHash));
+    return snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function claimEmailInCloud(
+  email: string,
+  registeredByUidOverride?: string
+): Promise<void> {
+  const user = auth.currentUser;
+  const normalized = normalizeEmail(email);
+  if (!user || !user.emailVerified || !normalized || !normalized.includes('@')) return;
+
+  const emailHash = computeEmailRegistryId(normalized);
+  const path = `email_registry/${emailHash}`;
+  try {
+    const ref = doc(db, 'email_registry', emailHash);
+    const existing = await getDoc(ref);
+    if (existing.exists()) return;
+    await setDoc(ref, {
+      emailHash,
+      registeredByUid: (registeredByUidOverride || user.uid).slice(0, 128),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function syncWalletAccountToCloud(
+  account: WalletAccount,
+  ownerUidOverride?: string
+): Promise<void> {
+  const user = auth.currentUser;
+  const normalizedEmail = normalizeEmail(account.email);
+  if (!user || !user.emailVerified || !normalizedEmail.includes('@')) return;
+  if (!/^SC-[A-Z0-9\-]{4,24}$/.test(account.walletNumber)) return;
+
+  const accountKey = computeAccountKey(normalizedEmail);
+  const path = `wallet_accounts/${accountKey}`;
+  const isAdmin = await isCurrentCloudAdmin();
+
+  try {
+    const ref = doc(db, 'wallet_accounts', accountKey);
+    const existing = await getDoc(ref);
+
+    if (!existing.exists()) {
+      const targetUid = (ownerUidOverride || user.uid).slice(0, 128);
+      if (!isAdmin && targetUid !== user.uid) return;
+      const safeBalance =
+        typeof account.balance === 'number' && Number.isFinite(account.balance) && account.balance >= 0
+          ? Math.trunc(account.balance)
+          : 0;
+      await setDoc(ref, {
+        accountKey,
+        ownerUid: targetUid,
+        email: normalizedEmail.slice(0, 160),
+        displayName: (account.displayName || normalizedEmail.split('@')[0]).slice(0, 120),
+        walletNumber: account.walletNumber.slice(0, 32),
+        role: isAdmin ? account.role : 'user',
+        verified: isAdmin ? Boolean(account.verified) : false,
+        blocked: isAdmin ? Boolean(account.blocked) : false,
+        balance: isAdmin ? safeBalance : 0,
+        salt: account.salt.slice(0, 64),
+        passwordHash: account.passwordHash.slice(0, 128),
+        recoveryCodeSalt: (account.recoveryCodeSalt || '').slice(0, 64),
+        recoveryCodeHash: (account.recoveryCodeHash || '').slice(0, 128),
+        nationalNumber: (account.profile?.nationalNumber || '').slice(0, 20),
+        city: (account.profile?.city || '').slice(0, 80),
+        birthDate: (account.profile?.birthDate || '').slice(0, 20),
+        gender: account.profile?.gender === 'أنثى' ? 'أنثى' : 'ذكر',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    const existingData = existing.data();
+    const safeBalance =
+      typeof account.balance === 'number' && Number.isFinite(account.balance) && account.balance >= 0
+        ? Math.trunc(account.balance)
+        : 0;
+
+    if (isAdmin) {
+      await updateDoc(ref, {
+        displayName: (account.displayName || String(existingData.displayName || '')).slice(0, 120),
+        role: account.role,
+        verified: Boolean(account.verified),
+        blocked: Boolean(account.blocked),
+        balance: safeBalance,
+        salt: account.salt.slice(0, 64),
+        passwordHash: account.passwordHash.slice(0, 128),
+        recoveryCodeSalt: (account.recoveryCodeSalt || '').slice(0, 64),
+        recoveryCodeHash: (account.recoveryCodeHash || '').slice(0, 128),
+        nationalNumber: (account.profile?.nationalNumber || String(existingData.nationalNumber || '')).slice(0, 20),
+        city: (account.profile?.city || String(existingData.city || '')).slice(0, 80),
+        birthDate: (account.profile?.birthDate || String(existingData.birthDate || '')).slice(0, 20),
+        gender: account.profile?.gender === 'أنثى' ? 'أنثى' : 'ذكر',
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    const isSelf =
+      existingData.ownerUid === user.uid ||
+      normalizeEmail(String(existingData.email || '')) === normalizeEmail(user.email || '');
+    if (!isSelf) return;
+
+    const existingBalance =
+      typeof existingData.balance === 'number' && existingData.balance >= 0
+        ? existingData.balance
+        : 0;
+    const boundedBalance = Math.min(safeBalance, existingBalance);
+
+    await updateDoc(ref, {
+      balance: boundedBalance,
+      salt: account.salt.slice(0, 64),
+      passwordHash: account.passwordHash.slice(0, 128),
+      recoveryCodeSalt: (account.recoveryCodeSalt || '').slice(0, 64),
+      recoveryCodeHash: (account.recoveryCodeHash || '').slice(0, 128),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function syncWalletTransactionToCloud(
+  tx: WalletTransaction,
+  senderEmail: string,
+  recipientEmail: string = ''
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  if (!/^SC-[A-Z0-9\-]{4,24}$/.test(tx.walletNumber)) return;
+  if (!Number.isFinite(tx.amount) || tx.amount <= 0) return;
+
+  if (tx.incoming) {
+    const isAdmin = await isCurrentCloudAdmin();
+    if (!isAdmin) return;
+  }
+
+  const safeId = tx.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || `tx_${Date.now()}`;
+  const path = `wallet_transactions/${safeId}`;
+
+  try {
+    await setDoc(doc(db, 'wallet_transactions', safeId), {
+      txId: safeId,
+      senderUid: user.uid,
+      walletNumber: tx.walletNumber.slice(0, 32),
+      senderEmail: normalizeEmail(senderEmail).slice(0, 160),
+      recipientEmail: normalizeEmail(recipientEmail).slice(0, 160),
+      title: tx.title.slice(0, 160),
+      details: tx.details.slice(0, 300),
+      amount: Math.trunc(tx.amount),
+      incoming: Boolean(tx.incoming),
+      status: tx.status.slice(0, 60) || 'مكتملة',
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+function mapDocToCloudWalletAccount(id: string, data: Record<string, unknown>): CloudWalletAccountRecord {
+  return {
+    accountKey: String(data.accountKey || id),
+    ownerUid: String(data.ownerUid || ''),
+    email: normalizeEmail(String(data.email || '')),
+    displayName: String(data.displayName || ''),
+    walletNumber: String(data.walletNumber || ''),
+    role:
+      data.role === 'owner'
+        ? 'owner'
+        : data.role === 'admin'
+        ? 'admin'
+        : 'user',
+    verified: Boolean(data.verified),
+    blocked: Boolean(data.blocked),
+    balance: typeof data.balance === 'number' ? data.balance : 0,
+    salt: String(data.salt || ''),
+    passwordHash: String(data.passwordHash || ''),
+    recoveryCodeSalt: String(data.recoveryCodeSalt || '') || undefined,
+    recoveryCodeHash: String(data.recoveryCodeHash || '') || undefined,
+    nationalNumber: String(data.nationalNumber || '') || undefined,
+    city: String(data.city || '') || undefined,
+    birthDate: String(data.birthDate || '') || undefined,
+    gender: data.gender === 'أنثى' ? 'أنثى' : 'ذكر',
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt || data.createdAt),
+  };
+}
+
+export function subscribeWalletAccountsFromCloud(options: {
+  asAdmin: boolean;
+  onData: (records: CloudWalletAccountRecord[]) => void;
+}): () => void {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    return () => {};
+  }
+
+  let active = true;
+  const unsubs: Array<() => void> = [];
+  const mergedByKey = new Map<string, CloudWalletAccountRecord>();
+
+  const emit = () => {
+    options.onData(Array.from(mergedByKey.values()));
+  };
+
+  const start = async () => {
+    const canListAll = options.asAdmin ? await isCurrentCloudAdmin() : false;
+    if (!active) return;
+
+    if (canListAll) {
+      const qAll = query(collection(db, 'wallet_accounts'), limit(100));
+      unsubs.push(
+        onSnapshot(
+          qAll,
+          (snap) => {
+            mergedByKey.clear();
+            for (const d of snap.docs) {
+              mergedByKey.set(d.id, mapDocToCloudWalletAccount(d.id, d.data()));
+            }
+            emit();
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.LIST, 'wallet_accounts');
+          }
+        )
+      );
+      return;
+    }
+
+    const qByUid = query(
+      collection(db, 'wallet_accounts'),
+      where('ownerUid', '==', user.uid),
+      limit(20)
+    );
+    unsubs.push(
+      onSnapshot(
+        qByUid,
+        (snap) => {
+          for (const d of snap.docs) {
+            mergedByKey.set(d.id, mapDocToCloudWalletAccount(d.id, d.data()));
+          }
+          emit();
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, 'wallet_accounts');
+        }
+      )
+    );
+
+    if (user.email) {
+      const qByEmail = query(
+        collection(db, 'wallet_accounts'),
+        where('email', '==', normalizeEmail(user.email)),
+        limit(10)
+      );
+      unsubs.push(
+        onSnapshot(
+          qByEmail,
+          (snap) => {
+            for (const d of snap.docs) {
+              mergedByKey.set(d.id, mapDocToCloudWalletAccount(d.id, d.data()));
+            }
+            emit();
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.LIST, 'wallet_accounts');
+          }
+        )
+      );
+    }
+  };
+
+  void start();
+
+  return () => {
+    active = false;
+    for (const unsub of unsubs) unsub();
+  };
+}
+
+function mapDocToCloudWalletTx(id: string, data: Record<string, unknown>): CloudWalletTxRecord {
+  return {
+    id: String(data.txId || id),
+    walletNumber: String(data.walletNumber || ''),
+    title: String(data.title || ''),
+    details: String(data.details || ''),
+    amount: typeof data.amount === 'number' ? data.amount : 0,
+    incoming: Boolean(data.incoming),
+    status: String(data.status || 'مكتملة'),
+    createdAt: toIsoString(data.createdAt),
+  };
+}
+
+export function subscribeWalletTransactionsFromCloud(options: {
+  asAdmin: boolean;
+  onData: (records: CloudWalletTxRecord[]) => void;
+}): () => void {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    return () => {};
+  }
+
+  let active = true;
+  const unsubs: Array<() => void> = [];
+  const mergedById = new Map<string, CloudWalletTxRecord>();
+
+  const emit = () => {
+    options.onData(Array.from(mergedById.values()));
+  };
+
+  const start = async () => {
+    const canListAll = options.asAdmin ? await isCurrentCloudAdmin() : false;
+    if (!active) return;
+
+    if (canListAll) {
+      const qAll = query(
+        collection(db, 'wallet_transactions'),
+        orderBy('createdAt', 'desc'),
+        limit(100)
+      );
+      unsubs.push(
+        onSnapshot(
+          qAll,
+          (snap) => {
+            mergedById.clear();
+            for (const d of snap.docs) {
+              mergedById.set(d.id, mapDocToCloudWalletTx(d.id, d.data()));
+            }
+            emit();
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.LIST, 'wallet_transactions');
+          }
+        )
+      );
+      return;
+    }
+
+    const qByUid = query(
+      collection(db, 'wallet_transactions'),
+      where('senderUid', '==', user.uid),
+      limit(50)
+    );
+    unsubs.push(
+      onSnapshot(
+        qByUid,
+        (snap) => {
+          for (const d of snap.docs) {
+            mergedById.set(d.id, mapDocToCloudWalletTx(d.id, d.data()));
+          }
+          emit();
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, 'wallet_transactions');
+        }
+      )
+    );
+
+    if (user.email) {
+      const normalized = normalizeEmail(user.email);
+      const qByRecipient = query(
+        collection(db, 'wallet_transactions'),
+        where('recipientEmail', '==', normalized),
+        limit(50)
+      );
+      unsubs.push(
+        onSnapshot(
+          qByRecipient,
+          (snap) => {
+            for (const d of snap.docs) {
+              mergedById.set(d.id, mapDocToCloudWalletTx(d.id, d.data()));
+            }
+            emit();
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.LIST, 'wallet_transactions');
+          }
+        )
+      );
+
+      const qBySenderEmail = query(
+        collection(db, 'wallet_transactions'),
+        where('senderEmail', '==', normalized),
+        limit(50)
+      );
+      unsubs.push(
+        onSnapshot(
+          qBySenderEmail,
+          (snap) => {
+            for (const d of snap.docs) {
+              mergedById.set(d.id, mapDocToCloudWalletTx(d.id, d.data()));
+            }
+            emit();
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.LIST, 'wallet_transactions');
+          }
+        )
+      );
+    }
+  };
+
+  void start();
+
+  return () => {
+    active = false;
+    for (const unsub of unsubs) unsub();
+  };
+}
+
 export async function pushRegistrationRequestToCloud(
   req: PendingRegistrationRequest
 ): Promise<void> {
@@ -264,9 +701,10 @@ export async function pushRegistrationRequestToCloud(
   if (cleanNational.length < 6) return;
 
   try {
+    await claimEmailInCloud(req.email, user.uid);
     await setDoc(doc(db, 'registration_requests', safeId), {
       requesterUid: user.uid,
-      email: req.email.slice(0, 160),
+      email: normalizeEmail(req.email).slice(0, 160),
       displayName: req.displayName.slice(0, 120),
       nationalNumber: cleanNational,
       city: (req.profile.city || 'غير محدد').slice(0, 80),
@@ -356,6 +794,7 @@ export function subscribeRegistrationRequestsFromCloud(options: {
           const data = d.data();
           return {
             id: d.id,
+            requesterUid: String(data.requesterUid || '') || undefined,
             email: String(data.email || ''),
             displayName: String(data.displayName || ''),
             nationalNumber: String(data.nationalNumber || ''),

@@ -11,7 +11,6 @@ import {
   ScanLine,
   Send,
   Share2,
-  ShieldCheck,
   Smartphone,
   User,
 } from 'lucide-react';
@@ -97,12 +96,6 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
       subtitle: 'ملفك ومعلومات المحفظة',
       icon: <User className="h-5 w-5 text-[#008B45]" aria-hidden="true" />,
       onClick: () => onOpenFlow('account-details'),
-    },
-    {
-      title: 'توثيق الحساب',
-      subtitle: 'تحديث الهوية أو إخراج القيد لمراجعة الإدارة',
-      icon: <ShieldCheck className="h-5 w-5 text-[#008B45]" aria-hidden="true" />,
-      onClick: () => onOpenFlow('identity'),
     },
     {
       title: 'رمز QR الخاص بي',

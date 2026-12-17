@@ -41,6 +41,7 @@ interface LoginViewProps {
   state: WalletStoreState;
   onSyncState: (nextState: WalletStoreState) => void;
   onLogin: (params: { email: string; password: string }) => string | null;
+  onCheckCloudEmailAvailable?: (email: string) => Promise<boolean>;
   onSubmitRegistrationRequest: (params: {
     email: string;
     password: string;
@@ -69,6 +70,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   state,
   onSyncState,
   onLogin,
+  onCheckCloudEmailAvailable,
   onSubmitRegistrationRequest,
   onSubmitRecoveryRequest,
   onSubmitGuestSupport,
@@ -104,6 +106,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [accountCreatedAt, setAccountCreatedAt] = useState(() => new Date().toISOString());
 
   const [error, setError] = useState<string | null>(null);
+  const [checkingEmail, setCheckingEmail] = useState(false);
   const [pendingNoticeMessage, setPendingNoticeMessage] = useState<string>('');
   const [submittedEmail, setSubmittedEmail] = useState<string>('');
 
@@ -146,7 +149,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     if (err) setError(err);
   };
 
-  const handleRegisterStep0Submit = (e: React.FormEvent) => {
+  const handleRegisterStep0Submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     const check = validateRegistrationFields(state, {
@@ -159,6 +162,20 @@ export const LoginView: React.FC<LoginViewProps> = ({
       onSyncState(check.state);
       setError(check.message ?? 'تحقق من بيانات إنشاء الحساب');
       return;
+    }
+    if (onCheckCloudEmailAvailable) {
+      setCheckingEmail(true);
+      try {
+        const available = await onCheckCloudEmailAvailable(email);
+        if (!available) {
+          setError(
+            'هذا البريد الإلكتروني مسجل مسبقاً في السحابة ولا يمكن إنشاء حساب جديد عليه. يرجى تسجيل الدخول بحسابك السابق.'
+          );
+          return;
+        }
+      } finally {
+        setCheckingEmail(false);
+      }
     }
     setAccountCreatedAt(new Date().toISOString());
     setStep('onboarding-1');
@@ -198,9 +215,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
   };
 
-  const handleStep2FinalSubmit = (e: React.FormEvent) => {
+  const handleStep2FinalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (onCheckCloudEmailAvailable) {
+      setCheckingEmail(true);
+      try {
+        const available = await onCheckCloudEmailAvailable(email);
+        if (!available) {
+          setError(
+            'هذا البريد الإلكتروني مسجل مسبقاً في السحابة ولا يمكن إنشاء حساب جديد عليه.'
+          );
+          return;
+        }
+      } finally {
+        setCheckingEmail(false);
+      }
+    }
 
     const step2 = validateOnboardingStep2(state, {
       email,
@@ -571,6 +603,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
                 <span>تسجيل الدخول</span>
               </button>
+
+              {!cloudConnectedEmail && onConnectFirebase && (
+                <button
+                  type="button"
+                  onClick={onConnectFirebase}
+                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#CDE3D6] bg-[#F5FBF7] px-4 py-2.5 text-xs font-extrabold text-[#003D28] transition-colors hover:bg-[#EAF7F0]"
+                >
+                  <span>استعادة الحساب والأرصدة المحفوظة سحابياً</span>
+                </button>
+              )}
             </form>
           )}
 
@@ -683,9 +725,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
               <button
                 type="submit"
-                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#008B45] px-5 py-3 text-sm font-extrabold text-white shadow-sm transition-colors hover:bg-[#007339]"
+                disabled={checkingEmail}
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#008B45] px-5 py-3 text-sm font-extrabold text-white shadow-sm transition-colors hover:bg-[#007339] disabled:opacity-60"
               >
-                <span>متابعة إلى البيانات الشخصية</span>
+                <span>{checkingEmail ? 'جارٍ التحقق من البريد...' : 'متابعة إلى البيانات الشخصية'}</span>
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               </button>
             </form>
@@ -1069,12 +1112,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={!hasAnyCompleteDocument}
+                  disabled={!hasAnyCompleteDocument || checkingEmail}
                   data-testid="register-verify-submit-btn"
                   className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#008B45] px-5 py-3 text-sm font-extrabold text-white shadow-sm transition-colors hover:bg-[#007339] disabled:opacity-60"
                 >
                   <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                  <span>إرسال طلب إنشاء الحساب للمراجعة</span>
+                  <span>
+                    {checkingEmail
+                      ? 'جارٍ التحقق وإرسال الطلب...'
+                      : 'إرسال طلب إنشاء الحساب للمراجعة'}
+                  </span>
                 </button>
               </div>
             </form>

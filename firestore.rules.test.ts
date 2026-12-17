@@ -54,7 +54,31 @@ describe('Firestore Security Rules & Blueprint Invariants', () => {
     assert.match(regBlock, /allow delete: if false;/);
   });
 
-  it('matches all 7 collections defined in firebase-blueprint.json', () => {
+  it('enforces email-bound wallet_accounts balance and role tamper protection', () => {
+    const accBlock = rules.slice(rules.indexOf('match /wallet_accounts/{accountKey}'));
+    assert.match(accBlock, /incoming\(\)\.role == 'user'/);
+    assert.match(accBlock, /incoming\(\)\.verified == false/);
+    assert.match(accBlock, /incoming\(\)\.balance == 0/);
+    assert.match(accBlock, /incoming\(\)\.balance <= existing\(\)\.balance/);
+    assert.match(accBlock, /allow delete: if false;/);
+  });
+
+  it('enforces zero-PII unique email_registry immutability and no listing', () => {
+    const regBlock = rules.slice(rules.indexOf('match /email_registry/{emailHash}'));
+    assert.match(regBlock, /allow get: if isValidId\(emailHash\) && isVerifiedUser\(\);/);
+    assert.match(regBlock, /allow list: if false;/);
+    assert.match(regBlock, /allow update: if false;/);
+    assert.match(regBlock, /allow delete: if false;/);
+  });
+
+  it('enforces wallet_transactions immutability and incoming credit gate', () => {
+    const txBlock = rules.slice(rules.indexOf('match /wallet_transactions/{txId}'));
+    assert.match(txBlock, /\(incoming\(\)\.incoming == false \|\| isAdmin\(\)\)/);
+    assert.match(txBlock, /allow update: if false;/);
+    assert.match(txBlock, /allow delete: if false;/);
+  });
+
+  it('matches all 10 collections defined in firebase-blueprint.json', () => {
     const expectedCollections = [
       'admins',
       'cloud_wallets',
@@ -63,6 +87,9 @@ describe('Firestore Security Rules & Blueprint Invariants', () => {
       'recovery_requests',
       'system_config',
       'registration_requests',
+      'wallet_accounts',
+      'email_registry',
+      'wallet_transactions',
     ];
     const blueprintKeys = Object.keys(blueprint.firestore || {});
     for (const col of expectedCollections) {

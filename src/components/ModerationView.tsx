@@ -5,7 +5,6 @@ import {
   Ban,
   CheckCircle2,
   Clock,
-  Cloud,
   Crown,
   Eye,
   FileCheck2,
@@ -58,7 +57,6 @@ interface ModerationViewProps {
   onBack: () => void;
   onAddAdmin: (email: string) => void;
   onRemoveAdmin: (email: string) => void;
-  onSetVerified: (email: string, verified: boolean) => void;
   onBlockAccount: (email: string) => void;
   onUnblockAccount: (email: string) => void;
   onPublishAnnouncement: (text: string) => void;
@@ -87,15 +85,6 @@ interface ModerationViewProps {
     attachmentName?: string;
   }) => void;
   onMarkAdminThreadRead: (targetEmail: string) => void;
-  cloudStatus: {
-    projectId: string;
-    databaseId: string;
-    userEmail: string | null;
-    ready: boolean;
-    connecting: boolean;
-  };
-  onConnectFirebase: () => void;
-  onDisconnectFirebase: () => void;
 }
 
 export const ModerationView: React.FC<ModerationViewProps> = ({
@@ -103,7 +92,6 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
   onBack,
   onAddAdmin,
   onRemoveAdmin,
-  onSetVerified,
   onBlockAccount,
   onUnblockAccount,
   onPublishAnnouncement,
@@ -118,9 +106,6 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
   onRejectRecovery,
   onSendDirectAdminMessage,
   onMarkAdminThreadRead,
-  cloudStatus,
-  onConnectFirebase,
-  onDisconnectFirebase,
 }) => {
   const [adminEmail, setAdminEmail] = useState('');
   const [blockedEmail, setBlockedEmail] = useState('');
@@ -311,7 +296,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
             <p className="text-xs text-emerald-100/80">
               {isOwner
                 ? 'صلاحيات المالك الكاملة لإدارة الإداريين وربط الشركات عبر API والإشراف العام'
-                : 'مراجعة التوثيق ورسائل الدعم الفني والتنبيهات الأمنية'}
+                : 'مراجعة طلبات الحسابات الجديدة ورسائل الدعم الفني والتنبيهات الأمنية'}
             </p>
           </div>
         </div>
@@ -353,80 +338,6 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
       </section>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* Firebase Cloud Sync & Database Configuration Status */}
-        <section
-          data-testid="firebase-cloud-panel"
-          className="rounded-2xl border border-[#CDE8D6] bg-white p-5 sm:p-6 lg:col-span-2"
-        >
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EAF7F0] text-[#008B45]">
-                <Cloud className="h-5 w-5" aria-hidden="true" />
-              </div>
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="font-display text-base font-extrabold text-[#003D28]">
-                    حالة قاعدة بيانات Firebase والمزامنة السحابية
-                  </h3>
-                  <span
-                    className={`rounded-lg px-2 py-0.5 text-[11px] font-extrabold ${
-                      cloudStatus.userEmail
-                        ? 'bg-[#ECFDF3] text-[#15803D]'
-                        : 'bg-[#F0F7F4] text-[#006837]'
-                    }`}
-                  >
-                    {cloudStatus.userEmail
-                      ? 'متصل ومفعّل للمزامنة'
-                      : cloudStatus.ready
-                      ? 'مهيأ وجاهز للربط'
-                      : 'جارٍ التحقق...'}
-                  </span>
-                </div>
-                <p className="text-xs text-[#546B62]">
-                  المشروع: <span className="font-mono font-semibold text-[#13241D]" dir="ltr">{cloudStatus.projectId}</span>
-                  {' · '}
-                  قاعدة البيانات:{' '}
-                  <span className="font-mono font-semibold text-[#13241D]" dir="ltr">
-                    {cloudStatus.databaseId}
-                  </span>
-                </p>
-                {cloudStatus.userEmail && (
-                  <p className="text-xs text-[#15803D]">
-                    الحساب السحابي المتصل:{' '}
-                    <span className="font-mono font-bold" dir="ltr">
-                      {cloudStatus.userEmail}
-                    </span>
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              {cloudStatus.userEmail ? (
-                <button
-                  type="button"
-                  data-testid="disconnect-firebase-btn"
-                  disabled={cloudStatus.connecting}
-                  onClick={onDisconnectFirebase}
-                  className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-4 py-2 text-xs font-extrabold text-[#B91C1C] transition-colors hover:bg-[#FEE2E2] disabled:opacity-60 whitespace-nowrap"
-                >
-                  {cloudStatus.connecting ? 'جارٍ التنفيذ...' : 'فصل الحساب السحابي'}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="connect-firebase-btn"
-                  disabled={cloudStatus.connecting}
-                  onClick={onConnectFirebase}
-                  className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl bg-[#008B45] px-4 py-2 text-xs font-extrabold text-white transition-colors hover:bg-[#007339] disabled:opacity-60 whitespace-nowrap"
-                >
-                  {cloudStatus.connecting ? 'جارٍ الربط...' : 'ربط حساب Firebase للمزامنة'}
-                </button>
-              )}
-            </div>
-          </div>
-        </section>
-
         {/* Pending New Account Registration Requests (Prioritized First in Owner Panel) */}
         <section
           data-testid="registration-requests-section"
@@ -440,8 +351,8 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                   طلبات إنشاء الحسابات الجديدة (أول مرة) — قيد المراجعة ({pendingRequests.length})
                 </h3>
                 <p className="text-xs text-[#546B62]">
-                  يصل هنا كل طلب إنشاء حساب جديد من المستخدمين للمراجعة اليدوية من المالك ثم
-                  القبول أو الرفض قبل تفعيل الحساب.
+                  يصل هنا كل طلب إنشاء حساب جديد من المستخدمين للمراجعة اليدوية من المالك، وعند
+                  القبول يتفعّل الحساب ويُوثَّق تلقائياً.
                 </p>
               </div>
             </div>
@@ -1057,7 +968,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
               </h3>
             </div>
             <p className="mt-1 text-xs text-[#546B62]">
-              يتم تعيين الإداريين من قبل المالك فقط، وهو منفصل تماماً عن توثيق الحسابات.
+              يتم تعيين الإداريين من قبل المالك فقط.
             </p>
 
             <form onSubmit={handleAddAdmin} className="mt-4 space-y-3" noValidate>
@@ -1474,15 +1385,16 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
           )}
         </section>
 
-        {/* Registered Accounts Directory & Independent Verification (إدارة الحسابات والتوثيق) */}
+        {/* Registered Accounts Directory (إدارة الحسابات المسجلة) */}
         <section className="rounded-2xl border border-[#E1EAE4] bg-white p-5 sm:p-6 lg:col-span-2">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h3 className="font-display text-base font-extrabold text-[#003D28]">
-                إدارة الحسابات والتوثيق
+                إدارة الحسابات المسجلة
               </h3>
               <p className="text-xs text-[#546B62]">
-                التوثيق منفصل تماماً عن الإدارة — يمكن توثيق أي مستخدم دون منحه صلاحية إداري.
+                يُوثَّق كل حساب تلقائياً فور قبوله في المراجعة — ويمكن للمالك تعيين إداريين أو حظر
+                الحسابات المخالفة.
               </p>
             </div>
             <div className="relative sm:w-64">
@@ -1565,20 +1477,6 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                       <Eye className="h-3.5 w-3.5 text-[#008B45]" aria-hidden="true" />
                       <span>مستندات الهوية</span>
                     </button>
-
-                    {!account.blocked && (
-                      <button
-                        type="button"
-                        onClick={() => onSetVerified(account.email, !account.verified)}
-                        className={`min-h-[36px] rounded-lg border px-3 py-1 text-xs font-bold ${
-                          account.verified
-                            ? 'border-[#D4E2DC] bg-white text-[#334A42] hover:bg-[#F7FAF8]'
-                            : 'border-[#16A34A]/35 bg-[#ECFDF3] text-[#15803D] hover:bg-[#DCFCE7]'
-                        }`}
-                      >
-                        {account.verified ? 'إلغاء التوثيق' : 'توثيق الحساب'}
-                      </button>
-                    )}
 
                     {isOwner && account.role !== 'admin' && !account.blocked && (
                       <button
@@ -1929,21 +1827,11 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
               ))}
             </div>
 
-            <div className="mt-5 flex gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  onSetVerified(inspectAccount.email, !inspectAccount.verified);
-                  setInspectAccount(null);
-                }}
-                className="min-h-[44px] flex-1 rounded-xl bg-[#008B45] px-4 py-2 text-sm font-bold text-white hover:bg-[#007339]"
-              >
-                {inspectAccount.verified ? 'إلغاء التوثيق' : 'منح علامة التوثيق الخضراء'}
-              </button>
+            <div className="mt-5 flex justify-end">
               <button
                 type="button"
                 onClick={() => setInspectAccount(null)}
-                className="min-h-[44px] rounded-xl border border-[#D4E2DC] bg-white px-4 py-2 text-sm font-bold text-[#334A42]"
+                className="min-h-[44px] rounded-xl border border-[#D4E2DC] bg-white px-5 py-2 text-sm font-bold text-[#334A42]"
               >
                 إغلاق
               </button>

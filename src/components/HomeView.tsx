@@ -7,7 +7,6 @@ import {
   Copy,
   Eye,
   EyeOff,
-  FileCheck2,
   MessageCircle,
   QrCode,
   Send,
@@ -39,7 +38,6 @@ export type SubFlow =
   | 'qr-scanner'
   | 'moderation'
   | 'account-details'
-  | 'identity'
   | 'security'
   | 'support'
   | 'admin-chat'
@@ -199,28 +197,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
             </div>
           </section>
-
-          {/* Account Verification Prompt (when not yet verified) */}
-          {!user.verified && (
-            <button
-              type="button"
-              onClick={() => onOpenFlow('identity')}
-              className="flex min-h-[64px] w-full items-center justify-between gap-3 rounded-2xl border border-[#F5D393] bg-[#FFF7E8] px-4 py-3.5 text-right transition-colors hover:bg-[#FEF0D4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B7791F]"
-            >
-              <span className="flex items-center gap-3">
-                <FileCheck2 className="h-5 w-5 shrink-0 text-[#B7791F]" aria-hidden="true" />
-                <span>
-                  <span className="block text-sm font-extrabold text-[#5C3B08]">
-                    توثيق الحساب
-                  </span>
-                  <span className="block text-xs text-[#7B5212]">
-                    أكمل بياناتك وأرفق صورة الهوية مع الوجه من الجهتين للحصول على علامة التوثيق الخضراء.
-                  </span>
-                </span>
-              </span>
-              <ChevronLeft className="h-4 w-4 shrink-0 text-[#B7791F]" aria-hidden="true" />
-            </button>
-          )}
 
           {/* Owner / Admin Moderation Shortcut */}
           {canModerate && (

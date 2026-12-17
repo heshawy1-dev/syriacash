@@ -9,6 +9,8 @@
 6. **Direct Chat Role Integrity**: Users sending in `/direct_messages/{messageId}` must have `senderRole == 'user'`, `isDocumentRequest == false`, and `threadUserUid == request.auth.uid`.
 7. **PII & Balance Isolation**: `/cloud_wallets/{walletId}` restricts `get`/`list` to wallet owner or admin; regular users cannot self-verify (`verified: true`), inflate `balance`, or inject undeclared fields.
 8. **Registration Request Approval Lock**: `/registration_requests/{requestId}` allows verified users to create requests solely with `status == 'قيد المراجعة'` and `requesterUid == request.auth.uid`; only admins may read all requests or transition them once to `'مقبول'` or `'مرفوض'`.
+9. **Email-Bound Wallet Persistence**: `/wallet_accounts/{accountKey}` ties balances and credentials permanently to email; regular users may only read their own wallet (`ownerUid == request.auth.uid || email == request.auth.token.email`) and may never inflate balance, self-verify, or elevate role.
+10. **Unique Email Registry**: `/email_registry/{emailHash}` stores zero PII and forbids `list`, `update`, and `delete`, ensuring an email can never be registered twice even after clearing local storage or reinstalling.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Expected: PERMISSION_DENIED)
 1. **Unauthenticated Read**: `GET /cloud_wallets/u1` with `auth: null`.

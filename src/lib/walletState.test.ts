@@ -39,6 +39,8 @@ import {
   markDirectMessagesRead,
   markSupportTicketReviewedLocal,
   mergeCloudRegistrationRequests,
+  mergeCloudWalletAccounts,
+  mergeCloudWalletTransactions,
   mergeCrossTabWalletState,
   parseSyriaCashWalletQr,
   payBillLocal,
@@ -758,13 +760,16 @@ test('cloud and cross-tab registration sync brings first-time users to Owner pan
   assert.equal(getPendingRegistrationRequests(ownerState).length, 1);
   assert.equal(ownerState.registrationRequests[0].email, 'noor@syriacash.app');
 
-  // Owner approves on Device B -> wallet number generated
+  // Owner approves on Device B -> wallet number generated and account automatically verified
   const approvedOnOwner = approveRegistrationRequest(ownerState, req.id);
   assert.equal(approvedOnOwner.ok, true);
-  const assignedWallet = approvedOnOwner.state.accounts['noor@syriacash.app'].walletNumber;
+  const approvedAccount = approvedOnOwner.state.accounts['noor@syriacash.app'];
+  const assignedWallet = approvedAccount.walletNumber;
   assert.ok(assignedWallet.startsWith('SC-'));
+  assert.equal(approvedAccount.verified, true);
+  assert.equal(approvedAccount.identityStatus, 'حساب موثّق');
 
-  // Device A receives approved status via cloud -> account unlocks and can log in!
+  // Device A receives approved status via cloud -> account unlocks, auto-verifies, and can log in!
   const userSynced = mergeCloudRegistrationRequests(userSub.state, [
     {
       id: req.id,
@@ -793,9 +798,128 @@ test('cloud and cross-tab registration sync brings first-time users to Owner pan
   });
   assert.equal(userLogin.ok, true);
   assert.equal(getCurrentUser(userLogin.state)?.walletNumber, assignedWallet);
+  assert.equal(getCurrentUser(userLogin.state)?.verified, true);
+  assert.equal(getCurrentUser(userLogin.state)?.identityStatus, 'حساب موثّق');
 
   // Cross-tab merge preserves active Owner session while absorbing new registration requests
   const crossMerged = mergeCrossTabWalletState(ownerState, userSub.state);
   assert.equal(crossMerged.currentEmail, OWNER_EMAIL);
   assert.equal(crossMerged.registrationRequests[0].email, 'noor@syriacash.app');
+});
+
+test('email-bound cloud wallet hydration restores exact balances after data wipe and blocks duplicate-email re-registration', () => {
+  // 1. Build an approved user with funds and a transaction
+  let original = createInitialState();
+  original = submitAndApproveAccount(original, {
+    email: 'tariq@syriacash.app',
+    password: 'TariqPassword99',
+    onboarding: makeOnboarding({
+      firstName: 'طارق',
+      fatherName: 'حسام',
+      surname: 'العبدالله',
+      motherName: 'سعاد',
+      nationalNumber: '08091011123',
+      recoverySecurityCode: '998877',
+    }),
+  });
+  const tariqOrig = original.accounts['tariq@syriacash.app'];
+  original = loginAccount(original, OWNER_EMAIL, OWNER_INITIAL_PASSWORD).state;
+  original = transferFunds(original, tariqOrig.walletNumber, 250000).state;
+  const fundedTariq = original.accounts['tariq@syriacash.app'];
+  const creditTx = original.transactions.find(
+    (t) => t.walletNumber === fundedTariq.walletNumber && t.incoming
+  );
+  assert.ok(creditTx);
+  assert.equal(fundedTariq.balance, 250000);
+
+  // 2. Simulate complete browser wipe / app reinstall
+  let wiped = createInitialState();
+  assert.equal(wiped.accounts['tariq@syriacash.app'], undefined);
+  assert.equal(wiped.accounts[OWNER_EMAIL].balance, 17000000);
+
+  // 3. Hydrate cloud accounts & transactions from Firestore
+  wiped = mergeCloudWalletAccounts(wiped, [
+    {
+      accountKey: 'acc_tariq',
+      ownerUid: 'uid_tariq',
+      email: fundedTariq.email,
+      displayName: fundedTariq.displayName,
+      walletNumber: fundedTariq.walletNumber,
+      role: 'user',
+      verified: true,
+      blocked: false,
+      balance: fundedTariq.balance,
+      salt: fundedTariq.salt,
+      passwordHash: fundedTariq.passwordHash,
+      recoveryCodeSalt: fundedTariq.recoveryCodeSalt,
+      recoveryCodeHash: fundedTariq.recoveryCodeHash,
+      nationalNumber: fundedTariq.profile.nationalNumber,
+      city: fundedTariq.profile.city,
+      birthDate: fundedTariq.profile.birthDate,
+      gender: 'ذكر',
+      createdAt: fundedTariq.createdAt,
+      updatedAt: new Date(Date.now() + 5000).toISOString(),
+    },
+    {
+      accountKey: 'acc_owner',
+      ownerUid: 'uid_owner',
+      email: OWNER_EMAIL,
+      displayName: original.accounts[OWNER_EMAIL].displayName,
+      walletNumber: original.accounts[OWNER_EMAIL].walletNumber,
+      role: 'owner',
+      verified: true,
+      blocked: false,
+      balance: 16750000,
+      salt: original.accounts[OWNER_EMAIL].salt,
+      passwordHash: original.accounts[OWNER_EMAIL].passwordHash,
+      createdAt: original.accounts[OWNER_EMAIL].createdAt,
+      updatedAt: new Date(Date.now() + 5000).toISOString(),
+    },
+  ]);
+
+  wiped = mergeCloudWalletTransactions(wiped, [
+    {
+      id: creditTx.id,
+      walletNumber: creditTx.walletNumber,
+      title: creditTx.title,
+      details: creditTx.details,
+      amount: creditTx.amount,
+      incoming: creditTx.incoming,
+      status: creditTx.status,
+      createdAt: creditTx.createdAt,
+    },
+  ]);
+
+  // Merging the same transactions again does not duplicate
+  wiped = mergeCloudWalletTransactions(wiped, [
+    {
+      id: creditTx.id,
+      walletNumber: creditTx.walletNumber,
+      title: creditTx.title,
+      details: creditTx.details,
+      amount: creditTx.amount,
+      incoming: creditTx.incoming,
+      status: creditTx.status,
+      createdAt: creditTx.createdAt,
+    },
+  ]);
+
+  // Owner & user exact balances are restored after wipe
+  assert.equal(wiped.accounts[OWNER_EMAIL].balance, 16750000);
+  const restoredLogin = loginWithEmailAndPassword(wiped, {
+    email: 'tariq@syriacash.app',
+    password: 'TariqPassword99',
+  });
+  assert.equal(restoredLogin.ok, true);
+  assert.equal(getCurrentUser(restoredLogin.state)?.balance, 250000);
+  assert.equal(getCurrentTransactions(restoredLogin.state).length, 1);
+
+  // Attempting to register a new account using the already-existing email MUST FAIL
+  const dupAttempt = validateRegistrationFields(logoutAccount(restoredLogin.state), {
+    email: 'tariq@syriacash.app',
+    password: 'NewPassword99',
+    confirmPassword: 'NewPassword99',
+    recoverySecurityCode: '111222',
+  });
+  assert.equal(dupAttempt.ok, false);
 });

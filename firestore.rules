@@ -415,9 +415,9 @@ service cloud.firestore {
     match /registration_requests/{requestId} {
       allow get: if isValidId(requestId) &&
         isVerifiedUser() &&
-        (existing().requesterUid == request.auth.uid || isAdmin());
+        (existing().requesterUid == request.auth.uid || existing().email == request.auth.token.email || isAdmin());
       allow list: if isVerifiedUser() &&
-        (existing().requesterUid == request.auth.uid || isAdmin());
+        (existing().requesterUid == request.auth.uid || existing().email == request.auth.token.email || isAdmin());
       allow create: if isValidId(requestId) &&
         isVerifiedUser() &&
         isValidRegistrationRequest(incoming()) &&
@@ -456,6 +456,222 @@ service cloud.firestore {
           'walletNumber',
           'updatedAt'
         ]);
+      allow delete: if false;
+    }
+
+    // 8. Email-Bound Persistent Wallet Accounts (/wallet_accounts/{accountKey})
+    function isValidWalletAccount(data) {
+      return data.keys().hasAll([
+          'accountKey',
+          'ownerUid',
+          'email',
+          'displayName',
+          'walletNumber',
+          'role',
+          'verified',
+          'blocked',
+          'balance',
+          'salt',
+          'passwordHash',
+          'recoveryCodeSalt',
+          'recoveryCodeHash',
+          'nationalNumber',
+          'city',
+          'birthDate',
+          'gender',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'accountKey',
+          'ownerUid',
+          'email',
+          'displayName',
+          'walletNumber',
+          'role',
+          'verified',
+          'blocked',
+          'balance',
+          'salt',
+          'passwordHash',
+          'recoveryCodeSalt',
+          'recoveryCodeHash',
+          'nationalNumber',
+          'city',
+          'birthDate',
+          'gender',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.accountKey) &&
+        isValidId(data.ownerUid) &&
+        isValidEmail(data.email) &&
+        isNonEmptyString(data.displayName, 2, 120) &&
+        isValidWalletNumber(data.walletNumber) &&
+        data.role in ['owner', 'admin', 'user'] &&
+        data.verified is bool &&
+        data.blocked is bool &&
+        data.balance is number &&
+        data.balance >= 0 &&
+        isNonEmptyString(data.salt, 16, 64) &&
+        isNonEmptyString(data.passwordHash, 32, 128) &&
+        data.recoveryCodeSalt is string &&
+        data.recoveryCodeSalt.size() <= 64 &&
+        data.recoveryCodeHash is string &&
+        data.recoveryCodeHash.size() <= 128 &&
+        data.nationalNumber is string &&
+        data.nationalNumber.size() <= 20 &&
+        data.city is string &&
+        data.city.size() <= 80 &&
+        data.birthDate is string &&
+        data.birthDate.size() <= 20 &&
+        data.gender in ['ذكر', 'أنثى'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /wallet_accounts/{accountKey} {
+      allow get: if isValidId(accountKey) &&
+        isVerifiedUser() &&
+        (existing().ownerUid == request.auth.uid || existing().email == request.auth.token.email || isAdmin());
+      allow list: if isVerifiedUser() &&
+        (existing().ownerUid == request.auth.uid || existing().email == request.auth.token.email || isAdmin());
+      allow create: if isValidId(accountKey) &&
+        isVerifiedUser() &&
+        isValidWalletAccount(incoming()) &&
+        incoming().accountKey == accountKey &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().ownerUid == request.auth.uid &&
+            incoming().role == 'user' &&
+            incoming().verified == false &&
+            incoming().blocked == false &&
+            incoming().balance == 0
+          )
+        );
+      allow update: if isValidId(accountKey) &&
+        isVerifiedUser() &&
+        isValidWalletAccount(incoming()) &&
+        incoming().accountKey == existing().accountKey &&
+        incoming().email == existing().email &&
+        incoming().walletNumber == existing().walletNumber &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            (existing().ownerUid == request.auth.uid || existing().email == request.auth.token.email) &&
+            incoming().ownerUid == existing().ownerUid &&
+            incoming().role == existing().role &&
+            incoming().verified == existing().verified &&
+            incoming().blocked == existing().blocked &&
+            incoming().balance <= existing().balance &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'balance',
+              'salt',
+              'passwordHash',
+              'recoveryCodeSalt',
+              'recoveryCodeHash',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 9. Zero-PII Unique Email Registry (/email_registry/{emailHash})
+    function isValidEmailRegistry(data) {
+      return data.keys().hasAll(['emailHash', 'registeredByUid', 'createdAt']) &&
+        data.keys().hasOnly(['emailHash', 'registeredByUid', 'createdAt']) &&
+        isValidId(data.emailHash) &&
+        isValidId(data.registeredByUid) &&
+        data.createdAt is timestamp;
+    }
+
+    match /email_registry/{emailHash} {
+      allow get: if isValidId(emailHash) && isVerifiedUser();
+      allow list: if false;
+      allow create: if isValidId(emailHash) &&
+        isVerifiedUser() &&
+        isValidEmailRegistry(incoming()) &&
+        incoming().emailHash == emailHash &&
+        (incoming().registeredByUid == request.auth.uid || isAdmin()) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 10. Persistent Wallet Transactions (/wallet_transactions/{txId})
+    function isValidWalletTransaction(data) {
+      return data.keys().hasAll([
+          'txId',
+          'senderUid',
+          'walletNumber',
+          'senderEmail',
+          'recipientEmail',
+          'title',
+          'details',
+          'amount',
+          'incoming',
+          'status',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'txId',
+          'senderUid',
+          'walletNumber',
+          'senderEmail',
+          'recipientEmail',
+          'title',
+          'details',
+          'amount',
+          'incoming',
+          'status',
+          'createdAt'
+        ]) &&
+        isValidId(data.txId) &&
+        isValidId(data.senderUid) &&
+        isValidWalletNumber(data.walletNumber) &&
+        isValidEmail(data.senderEmail) &&
+        data.recipientEmail is string &&
+        data.recipientEmail.size() <= 160 &&
+        isNonEmptyString(data.title, 1, 160) &&
+        data.details is string &&
+        data.details.size() <= 300 &&
+        data.amount is number &&
+        data.amount > 0 &&
+        data.incoming is bool &&
+        isNonEmptyString(data.status, 1, 60) &&
+        data.createdAt is timestamp;
+    }
+
+    match /wallet_transactions/{txId} {
+      allow get: if isValidId(txId) &&
+        isVerifiedUser() &&
+        (
+          existing().senderUid == request.auth.uid ||
+          existing().senderEmail == request.auth.token.email ||
+          existing().recipientEmail == request.auth.token.email ||
+          isAdmin()
+        );
+      allow list: if isVerifiedUser() &&
+        (
+          existing().senderUid == request.auth.uid ||
+          existing().senderEmail == request.auth.token.email ||
+          existing().recipientEmail == request.auth.token.email ||
+          isAdmin()
+        );
+      allow create: if isValidId(txId) &&
+        isVerifiedUser() &&
+        isValidWalletTransaction(incoming()) &&
+        incoming().txId == txId &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (incoming().incoming == false || isAdmin());
+      allow update: if false;
       allow delete: if false;
     }
   }

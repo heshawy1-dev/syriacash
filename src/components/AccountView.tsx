@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   ChevronLeft,
-  FileCheck2,
   Headphones,
   Info,
   LogOut,
@@ -50,12 +49,6 @@ export const AccountView: React.FC<AccountViewProps> = ({
       title: 'البيانات الشخصية',
       subtitle: 'معلومات الحساب والمحفظة',
       icon: <User className="h-5 w-5 text-[#008B45]" aria-hidden="true" />,
-    },
-    {
-      flow: 'identity',
-      title: 'توثيق الحساب',
-      subtitle: 'الهوية الشخصية مع الوجه للتوثيق',
-      icon: <FileCheck2 className="h-5 w-5 text-[#008B45]" aria-hidden="true" />,
     },
     {
       flow: 'security',

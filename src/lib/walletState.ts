@@ -135,6 +135,7 @@ export type RegistrationRequestStatus = 'قيد المراجعة' | 'مقبول'
 
 export interface PendingRegistrationRequest {
   id: string;
+  requesterUid?: string;
   email: string;
   displayName: string;
   salt: string;
@@ -1353,13 +1354,18 @@ export function validateRegistrationFields(
     return { ok: false, message: 'هذا البريد مسجل مسبقاً ولا يمكن استخدامه مجدداً.', state: alerted };
   }
 
-  const existingPending = state.registrationRequests.find(
-    (req) => req.email === normalized && req.status === 'قيد المراجعة'
+  const existingActiveOrPending = state.registrationRequests.find(
+    (req) =>
+      req.email === normalized &&
+      (req.status === 'قيد المراجعة' || req.status === 'مقبول')
   );
-  if (existingPending) {
+  if (existingActiveOrPending) {
     return {
       ok: false,
-      message: 'يوجد طلب إنشاء حساب قيد المراجعة بالفعل لهذا البريد الإلكتروني. يرجى انتظار موافقة الإدارة.',
+      message:
+        existingActiveOrPending.status === 'مقبول'
+          ? 'هذا البريد مسجل ومفعّل مسبقاً ولا يمكن إنشاء حساب جديد عليه.'
+          : 'يوجد طلب إنشاء حساب قيد المراجعة بالفعل لهذا البريد الإلكتروني. يرجى انتظار موافقة الإدارة.',
       state,
     };
   }
@@ -1386,13 +1392,18 @@ export function submitRegistrationRequest(
     return { ok: false, message: 'هذا البريد مسجل مسبقاً', state };
   }
 
-  const existingPending = state.registrationRequests.find(
-    (req) => req.email === normalized && req.status === 'قيد المراجعة'
+  const existingActiveOrPending = state.registrationRequests.find(
+    (req) =>
+      req.email === normalized &&
+      (req.status === 'قيد المراجعة' || req.status === 'مقبول')
   );
-  if (existingPending) {
+  if (existingActiveOrPending) {
     return {
       ok: false,
-      message: 'طلب إنشاء حسابك قيد المراجعة بالفعل من قبل الإدارة، وسيتم تفعيله بعد الموافقة عليه.',
+      message:
+        existingActiveOrPending.status === 'مقبول'
+          ? 'هذا البريد مسجل مسبقاً ولا يمكن إعادة التسجيل عليه.'
+          : 'طلب إنشاء حسابك قيد المراجعة بالفعل من قبل الإدارة، وسيتم تفعيله بعد الموافقة عليه.',
       state,
     };
   }
@@ -1575,15 +1586,15 @@ export function approveRegistrationRequest(
   const welcomeNotice: WalletNotice = {
     id: makeId(now),
     email: request.email,
-    title: 'تمت الموافقة وتفعيل حسابك',
-    message: `أهلاً بك في سوريا كاش. تمت مراجعة بياناتك ووثائقك والموافقة عليها من الإدارة، ورقم محفظتك هو ${walletNumber}.`,
+    title: 'تمت الموافقة وتوثيق حسابك',
+    message: `أهلاً بك في سوريا كاش. تمت مراجعة بياناتك ووثائقك والموافقة عليها من الإدارة، وتم تفعيل وتوثيق حسابك تلقائياً برقم محفظة ${walletNumber}.`,
     createdAt: nowIso,
     read: false,
   };
 
   return {
     ok: true,
-    message: `تمت الموافقة على طلب ${request.displayName} وتفعيل حسابه برقم محفظة ${walletNumber}.`,
+    message: `تمت الموافقة على طلب ${request.displayName} وتفعيل وتوثيق حسابه تلقائياً برقم محفظة ${walletNumber}.`,
     state: {
       ...state,
       accounts: {
@@ -1662,6 +1673,7 @@ export function getPendingRegistrationRequests(
 
 export interface CloudRegistrationRecord {
   id: string;
+  requesterUid?: string;
   email: string;
   displayName: string;
   nationalNumber: string;
@@ -1679,6 +1691,39 @@ export interface CloudRegistrationRecord {
   rejectionReason?: string;
   reviewedBy?: string;
   walletNumber?: string;
+  createdAt: string;
+}
+
+export interface CloudWalletAccountRecord {
+  accountKey: string;
+  ownerUid: string;
+  email: string;
+  displayName: string;
+  walletNumber: string;
+  role: AccountRole;
+  verified: boolean;
+  blocked: boolean;
+  balance: number;
+  salt: string;
+  passwordHash: string;
+  recoveryCodeSalt?: string;
+  recoveryCodeHash?: string;
+  nationalNumber?: string;
+  city?: string;
+  birthDate?: string;
+  gender?: 'ذكر' | 'أنثى';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CloudWalletTxRecord {
+  id: string;
+  walletNumber: string;
+  title: string;
+  details: string;
+  amount: number;
+  incoming: boolean;
+  status: string;
   createdAt: string;
 }
 
@@ -1712,6 +1757,7 @@ export function mergeCloudRegistrationRequests(
       );
       const mergedReq: PendingRegistrationRequest = {
         id: cloudReq.id,
+        requesterUid: cloudReq.requesterUid,
         email: normalizedEmail,
         displayName: cloudReq.displayName,
         salt: cloudReq.salt,
@@ -1736,52 +1782,72 @@ export function mergeCloudRegistrationRequests(
       byId.set(cloudReq.id, mergedReq);
       changed = true;
     } else if (
-      cloudReq.status !== 'قيد المراجعة' &&
-      existing.status === 'قيد المراجعة'
+      (cloudReq.status !== 'قيد المراجعة' && existing.status === 'قيد المراجعة') ||
+      (cloudReq.requesterUid && !existing.requesterUid)
     ) {
       byId.set(cloudReq.id, {
         ...existing,
-        status: cloudReq.status,
+        requesterUid: cloudReq.requesterUid || existing.requesterUid,
+        status:
+          cloudReq.status !== 'قيد المراجعة' && existing.status === 'قيد المراجعة'
+            ? cloudReq.status
+            : existing.status,
         rejectionReason: cloudReq.rejectionReason || existing.rejectionReason,
         reviewedBy: cloudReq.reviewedBy || existing.reviewedBy,
       });
       changed = true;
     }
 
-    if (cloudReq.status === 'مقبول' && !nextAccounts[normalizedEmail]) {
-      const walletNumber =
-        cloudReq.walletNumber && /^SC-[A-Z0-9\-]{4,24}$/.test(cloudReq.walletNumber)
-          ? cloudReq.walletNumber
-          : generateUniqueWalletNumber(nextAccounts);
-      const localReq = byId.get(cloudReq.id);
-      nextAccounts = {
-        ...nextAccounts,
-        [normalizedEmail]: {
-          email: normalizedEmail,
-          displayName: cloudReq.displayName,
-          walletNumber,
-          role: 'user',
-          verified: true,
-          onboardingCompleted: true,
-          balance: 0,
-          salt: cloudReq.salt,
-          passwordHash: cloudReq.passwordHash,
-          recoveryCodeSalt: cloudReq.recoveryCodeSalt,
-          recoveryCodeHash: cloudReq.recoveryCodeHash,
-          blocked: false,
-          identityStatus: 'حساب موثّق',
-          profile: localReq?.profile ?? {
-            fullName: cloudReq.displayName,
-            nationalNumber: cloudReq.nationalNumber,
-            city: cloudReq.city,
-            birthDate: cloudReq.birthDate,
-            gender: cloudReq.gender,
-            documentType: cloudReq.documentType,
+    if (cloudReq.status === 'مقبول') {
+      const existingApprovedAccount = nextAccounts[normalizedEmail];
+      if (!existingApprovedAccount) {
+        const walletNumber =
+          cloudReq.walletNumber && /^SC-[A-Z0-9\-]{4,24}$/.test(cloudReq.walletNumber)
+            ? cloudReq.walletNumber
+            : generateUniqueWalletNumber(nextAccounts);
+        const localReq = byId.get(cloudReq.id);
+        nextAccounts = {
+          ...nextAccounts,
+          [normalizedEmail]: {
+            email: normalizedEmail,
+            displayName: cloudReq.displayName,
+            walletNumber,
+            role: 'user',
+            verified: true,
+            onboardingCompleted: true,
+            balance: 0,
+            salt: cloudReq.salt,
+            passwordHash: cloudReq.passwordHash,
+            recoveryCodeSalt: cloudReq.recoveryCodeSalt,
+            recoveryCodeHash: cloudReq.recoveryCodeHash,
+            blocked: false,
+            identityStatus: 'حساب موثّق',
+            profile: localReq?.profile ?? {
+              fullName: cloudReq.displayName,
+              nationalNumber: cloudReq.nationalNumber,
+              city: cloudReq.city,
+              birthDate: cloudReq.birthDate,
+              gender: cloudReq.gender,
+              documentType: cloudReq.documentType,
+            },
+            createdAt: cloudReq.createdAt || new Date().toISOString(),
           },
-          createdAt: cloudReq.createdAt || new Date().toISOString(),
-        },
-      };
-      changed = true;
+        };
+        changed = true;
+      } else if (
+        !existingApprovedAccount.verified ||
+        existingApprovedAccount.identityStatus !== 'حساب موثّق'
+      ) {
+        nextAccounts = {
+          ...nextAccounts,
+          [normalizedEmail]: {
+            ...existingApprovedAccount,
+            verified: true,
+            identityStatus: 'حساب موثّق',
+          },
+        };
+        changed = true;
+      }
     }
   }
 
@@ -1795,6 +1861,158 @@ export function mergeCloudRegistrationRequests(
     ...state,
     accounts: nextAccounts,
     registrationRequests: mergedList,
+  };
+}
+
+/**
+ * Hydrates persistent email-bound wallet accounts and exact balances from Firestore
+ * so browser data wipes, updates, or reinstalls never reset funds or allow duplicate email registration.
+ */
+export function mergeCloudWalletAccounts(
+  state: WalletStoreState,
+  cloudAccounts: CloudWalletAccountRecord[]
+): WalletStoreState {
+  if (cloudAccounts.length === 0) return state;
+
+  let changed = false;
+  const nextAccounts = { ...state.accounts };
+
+  for (const cloud of cloudAccounts) {
+    const email = normalizeEmail(cloud.email);
+    if (!email || !email.includes('@')) continue;
+
+    const existing = nextAccounts[email];
+    const safeBalance =
+      typeof cloud.balance === 'number' && Number.isFinite(cloud.balance) && cloud.balance >= 0
+        ? Math.trunc(cloud.balance)
+        : 0;
+    const cloudUpdatedMs = Date.parse(cloud.updatedAt || cloud.createdAt || '') || 0;
+    const localUpdatedMs = existing
+      ? Date.parse(existing.profile?.updatedAt || existing.createdAt || '') || 0
+      : -1;
+    const isFreshDefaultOwner =
+      existing?.email === OWNER_EMAIL &&
+      !existing.profile?.updatedAt &&
+      safeBalance !== existing.balance;
+
+    const isApprovedInRequests = state.registrationRequests.some(
+      (r) => r.email === email && r.status === 'مقبول'
+    );
+    const resolvedVerified =
+      email === OWNER_EMAIL ||
+      Boolean(cloud.verified) ||
+      isApprovedInRequests ||
+      Boolean(existing?.verified);
+
+    if (!existing) {
+      nextAccounts[email] = {
+        email,
+        displayName: cloud.displayName || email.split('@')[0],
+        walletNumber: cloud.walletNumber,
+        role: email === OWNER_EMAIL ? 'owner' : cloud.role,
+        verified: resolvedVerified,
+        onboardingCompleted: true,
+        balance: safeBalance,
+        salt: cloud.salt,
+        passwordHash: cloud.passwordHash,
+        recoveryCodeSalt: cloud.recoveryCodeSalt || undefined,
+        recoveryCodeHash: cloud.recoveryCodeHash || undefined,
+        blocked: Boolean(cloud.blocked),
+        identityStatus: resolvedVerified ? 'حساب موثّق' : 'قيد المراجعة',
+        profile: {
+          fullName: cloud.displayName,
+          nationalNumber: cloud.nationalNumber || undefined,
+          city: cloud.city || undefined,
+          birthPlace: cloud.city || undefined,
+          birthDate: cloud.birthDate || undefined,
+          gender: cloud.gender,
+          updatedAt: cloud.updatedAt || cloud.createdAt,
+        },
+        createdAt: cloud.createdAt || new Date().toISOString(),
+      };
+      changed = true;
+    } else if (cloudUpdatedMs > localUpdatedMs || isFreshDefaultOwner) {
+      const nextRole = email === OWNER_EMAIL ? 'owner' : cloud.role;
+      nextAccounts[email] = {
+        ...existing,
+        displayName: cloud.displayName || existing.displayName,
+        walletNumber: cloud.walletNumber || existing.walletNumber,
+        role: nextRole,
+        verified: resolvedVerified,
+        blocked: Boolean(cloud.blocked),
+        balance: safeBalance,
+        salt: cloud.salt || existing.salt,
+        passwordHash: cloud.passwordHash || existing.passwordHash,
+        recoveryCodeSalt: cloud.recoveryCodeSalt || existing.recoveryCodeSalt,
+        recoveryCodeHash: cloud.recoveryCodeHash || existing.recoveryCodeHash,
+        identityStatus: resolvedVerified ? 'حساب موثّق' : existing.identityStatus,
+        profile: {
+          ...existing.profile,
+          fullName: cloud.displayName || existing.profile?.fullName,
+          nationalNumber: cloud.nationalNumber || existing.profile?.nationalNumber,
+          city: cloud.city || existing.profile?.city,
+          birthDate: cloud.birthDate || existing.profile?.birthDate,
+          gender: cloud.gender || existing.profile?.gender,
+          updatedAt: cloud.updatedAt || existing.profile?.updatedAt,
+        },
+      };
+      changed = true;
+    }
+  }
+
+  if (!changed) return state;
+
+  let nextCurrentEmail = state.currentEmail;
+  if (nextCurrentEmail && nextAccounts[nextCurrentEmail]?.blocked) {
+    nextCurrentEmail = null;
+  }
+
+  return {
+    ...state,
+    accounts: nextAccounts,
+    currentEmail: nextCurrentEmail,
+  };
+}
+
+/**
+ * Merges persistent transaction ledger records restored from Firestore without duplicates.
+ */
+export function mergeCloudWalletTransactions(
+  state: WalletStoreState,
+  cloudTxs: CloudWalletTxRecord[]
+): WalletStoreState {
+  if (cloudTxs.length === 0) return state;
+
+  const byId = new Map<string, WalletTransaction>();
+  for (const localTx of state.transactions) {
+    byId.set(localTx.id, localTx);
+  }
+
+  let changed = false;
+  for (const cloudTx of cloudTxs) {
+    if (!cloudTx.id || byId.has(cloudTx.id)) continue;
+    byId.set(cloudTx.id, {
+      id: cloudTx.id,
+      walletNumber: cloudTx.walletNumber,
+      title: cloudTx.title,
+      details: cloudTx.details,
+      amount: cloudTx.amount,
+      incoming: Boolean(cloudTx.incoming),
+      createdAt: cloudTx.createdAt,
+      status: cloudTx.status || 'مكتملة',
+    });
+    changed = true;
+  }
+
+  if (!changed) return state;
+
+  const sorted = Array.from(byId.values()).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+
+  return {
+    ...state,
+    transactions: sorted,
   };
 }
 
@@ -2069,6 +2287,10 @@ export function approveAccountRecoveryByAdmin(
           ...account,
           salt: nextSalt,
           passwordHash: nextPasswordHash,
+          profile: {
+            ...account.profile,
+            updatedAt: nowIso,
+          },
         },
       },
       recoveryRequests: state.recoveryRequests.map((r) =>
@@ -2342,6 +2564,10 @@ export function changePasswordLocal(
           ...account,
           salt,
           passwordHash: hashPassword(newPassword, salt),
+          profile: {
+            ...account.profile,
+            updatedAt: now.toISOString(),
+          },
         },
       },
       notices: [passwordNotice, ...state.notices],
@@ -2391,6 +2617,10 @@ export function updateRecoverySecurityCode(
           ...account,
           recoveryCodeSalt,
           recoveryCodeHash: hashPassword(validCode, recoveryCodeSalt),
+          profile: {
+            ...account.profile,
+            updatedAt: now.toISOString(),
+          },
         },
       },
       notices: [notice, ...state.notices],
@@ -2548,6 +2778,10 @@ export function setAccountVerifiedLocal(
           ...account,
           verified,
           identityStatus: verified ? 'حساب موثّق' : 'غير موثّق',
+          profile: {
+            ...account.profile,
+            updatedAt: now.toISOString(),
+          },
         },
       },
       notices: [notice, ...state.notices],
@@ -2987,16 +3221,23 @@ export function transferFunds(
     };
   }
 
+  const nowIso = now.toISOString();
   const updatedSender: WalletAccount = {
     ...sender,
     balance: sender.balance - amount,
+    profile: {
+      ...sender.profile,
+      updatedAt: nowIso,
+    },
   };
   const updatedRecipient: WalletAccount = {
     ...recipient,
     balance: recipient.balance + amount,
+    profile: {
+      ...recipient.profile,
+      updatedAt: nowIso,
+    },
   };
-
-  const nowIso = now.toISOString();
   const senderTx: WalletTransaction = {
     id: makeId(now),
     walletNumber: sender.walletNumber,
@@ -3114,6 +3355,10 @@ export function payBillLocal(
         [account.email]: {
           ...account,
           balance: account.balance - params.amount,
+          profile: {
+            ...account.profile,
+            updatedAt: nowIso,
+          },
         },
       },
       transactions: [tx, ...state.transactions],
@@ -3192,6 +3437,10 @@ export function topUpPhoneLocal(
         [account.email]: {
           ...account,
           balance: account.balance - params.amount,
+          profile: {
+            ...account.profile,
+            updatedAt: nowIso,
+          },
         },
       },
       transactions: [tx, ...state.transactions],
@@ -3248,7 +3497,14 @@ export function addAdminRole(
       ...state,
       accounts: {
         ...state.accounts,
-        [normalized]: { ...account, role: 'admin' },
+        [normalized]: {
+          ...account,
+          role: 'admin',
+          profile: {
+            ...account.profile,
+            updatedAt: now.toISOString(),
+          },
+        },
       },
       notices: [notice, ...state.notices],
     },
@@ -3274,7 +3530,14 @@ export function removeAdminRole(
       ...state,
       accounts: {
         ...state.accounts,
-        [normalized]: { ...account, role: 'user' },
+        [normalized]: {
+          ...account,
+          role: 'user',
+          profile: {
+            ...account.profile,
+            updatedAt: new Date().toISOString(),
+          },
+        },
       },
     },
   };
@@ -3313,7 +3576,15 @@ export function blockAccountLocal(
       ...state,
       accounts: {
         ...state.accounts,
-        [normalized]: { ...account, blocked: true, role: 'user' },
+        [normalized]: {
+          ...account,
+          blocked: true,
+          role: 'user',
+          profile: {
+            ...account.profile,
+            updatedAt: now.toISOString(),
+          },
+        },
       },
       notices: [notice, ...state.notices],
     },
@@ -3339,7 +3610,14 @@ export function unblockAccountLocal(
       ...state,
       accounts: {
         ...state.accounts,
-        [normalized]: { ...account, blocked: false },
+        [normalized]: {
+          ...account,
+          blocked: false,
+          profile: {
+            ...account.profile,
+            updatedAt: new Date().toISOString(),
+          },
+        },
       },
     },
   };
