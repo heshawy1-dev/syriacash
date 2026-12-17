@@ -21,6 +21,7 @@ import {
   formatMoney,
   getCurrentTransactions,
   getCurrentUser,
+  getPendingRegistrationRequests,
   getUnreadDirectMessagesCount,
   isOwnerUser,
 } from '../lib/walletState';
@@ -66,6 +67,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const canModerate = canModerateUser(state);
   const recentTx = getCurrentTransactions(state).slice(0, 4);
   const unreadDirectCount = getUnreadDirectMessagesCount(state);
+  const pendingRegCount = canModerate ? getPendingRegistrationRequests(state).length : 0;
 
   const copyWalletNumber = async () => {
     try {
@@ -224,16 +226,31 @@ export const HomeView: React.FC<HomeViewProps> = ({
           {canModerate && (
             <button
               type="button"
+              data-testid="home-moderation-shortcut"
               onClick={() => onOpenFlow('moderation')}
               className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-2xl border border-[#008B45]/25 bg-[#E9F7F0] px-5 py-3.5 text-right text-[#003D28] transition-colors hover:bg-[#DCF2E7] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#008B45]"
             >
               <span className="flex items-center gap-3">
                 <Shield className="h-5 w-5 text-[#008B45]" aria-hidden="true" />
-                <span className="text-sm font-extrabold">
-                  {isOwner ? 'لوحة المالك والإدارة' : 'لوحة الإشراف'}
+                <span>
+                  <span className="block text-sm font-extrabold">
+                    {isOwner ? 'لوحة المالك والإدارة' : 'لوحة الإشراف'}
+                  </span>
+                  {pendingRegCount > 0 && (
+                    <span className="block text-xs font-bold text-[#B45309]">
+                      {pendingRegCount} طلب حساب جديد بانتظار القبول أو الرفض
+                    </span>
+                  )}
                 </span>
               </span>
-              <ArrowLeft className="h-4 w-4 text-[#008B45]" aria-hidden="true" />
+              <span className="flex items-center gap-2 shrink-0">
+                {pendingRegCount > 0 && (
+                  <span className="rounded-lg bg-[#008B45] px-2 py-0.5 font-mono text-xs font-extrabold text-white">
+                    {pendingRegCount}
+                  </span>
+                )}
+                <ArrowLeft className="h-4 w-4 text-[#008B45]" aria-hidden="true" />
+              </span>
             </button>
           )}
 

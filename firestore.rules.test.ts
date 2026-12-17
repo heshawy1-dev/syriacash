@@ -45,7 +45,16 @@ describe('Firestore Security Rules & Blueprint Invariants', () => {
     assert.match(walletBlock, /incoming\(\)\.balance == existing\(\)\.balance/);
   });
 
-  it('matches all 6 collections defined in firebase-blueprint.json', () => {
+  it('enforces Admin-only approval and terminal lock for registration_requests', () => {
+    const regBlock = rules.slice(rules.indexOf('match /registration_requests/{requestId}'));
+    assert.match(regBlock, /incoming\(\)\.requesterUid == request\.auth\.uid/);
+    assert.match(regBlock, /incoming\(\)\.status == 'قيد المراجعة'/);
+    assert.match(regBlock, /existing\(\)\.status == 'قيد المراجعة'/);
+    assert.match(regBlock, /incoming\(\)\.status in \['مقبول', 'مرفوض'\]/);
+    assert.match(regBlock, /allow delete: if false;/);
+  });
+
+  it('matches all 7 collections defined in firebase-blueprint.json', () => {
     const expectedCollections = [
       'admins',
       'cloud_wallets',
@@ -53,6 +62,7 @@ describe('Firestore Security Rules & Blueprint Invariants', () => {
       'support_tickets',
       'recovery_requests',
       'system_config',
+      'registration_requests',
     ];
     const blueprintKeys = Object.keys(blueprint.firestore || {});
     for (const col of expectedCollections) {

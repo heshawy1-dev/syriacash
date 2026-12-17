@@ -8,14 +8,26 @@ import {
   signOut,
 } from 'firebase/auth';
 import {
+  Timestamp,
+  collection,
   doc,
+  getDoc,
   getDocFromServer,
   getFirestore,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import type {
+  CloudRegistrationRecord,
+  PendingRegistrationRequest,
+} from './walletState';
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
@@ -218,4 +230,169 @@ export async function pushDirectMessageToCloud(payload: {
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
+}
+
+function toIsoString(value: unknown): string {
+  if (value instanceof Timestamp) {
+    return value.toDate().toISOString();
+  }
+  if (typeof value === 'string') return value;
+  return new Date().toISOString();
+}
+
+export async function isCurrentCloudAdmin(): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+  if (user.email === 'heshawy1@gmail.com') return true;
+  try {
+    const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+    return adminSnap.exists();
+  } catch {
+    return false;
+  }
+}
+
+export async function pushRegistrationRequestToCloud(
+  req: PendingRegistrationRequest
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  const safeId =
+    req.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || `reg_${Date.now()}`;
+  const path = `registration_requests/${safeId}`;
+  const cleanNational = (req.profile.nationalNumber || '').replace(/\D/g, '').slice(0, 20);
+  if (cleanNational.length < 6) return;
+
+  try {
+    await setDoc(doc(db, 'registration_requests', safeId), {
+      requesterUid: user.uid,
+      email: req.email.slice(0, 160),
+      displayName: req.displayName.slice(0, 120),
+      nationalNumber: cleanNational,
+      city: (req.profile.city || 'غير محدد').slice(0, 80),
+      birthDate: (req.profile.birthDate || '2000-01-01').slice(0, 20),
+      gender: req.profile.gender === 'أنثى' ? 'أنثى' : 'ذكر',
+      documentType: req.profile.documentType === 'civil_extract' ? 'civil_extract' : 'id_card',
+      hasIdDocuments: Boolean(req.profile.idFrontImage && req.profile.idBackImage),
+      hasCivilDocuments: Boolean(
+        req.profile.civilExtractFrontImage && req.profile.civilExtractBackImage
+      ),
+      salt: req.salt.slice(0, 64),
+      passwordHash: req.passwordHash.slice(0, 128),
+      recoveryCodeSalt: req.recoveryCodeSalt.slice(0, 64),
+      recoveryCodeHash: req.recoveryCodeHash.slice(0, 128),
+      status: 'قيد المراجعة',
+      rejectionReason: '',
+      reviewedBy: '',
+      walletNumber: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateRegistrationDecisionInCloud(params: {
+  requestId: string;
+  status: 'مقبول' | 'مرفوض';
+  rejectionReason?: string;
+  reviewedBy: string;
+  walletNumber?: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  const isAdmin = await isCurrentCloudAdmin();
+  if (!isAdmin) return;
+
+  const safeId = params.requestId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+  if (!safeId) return;
+  const path = `registration_requests/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'registration_requests', safeId), {
+      status: params.status,
+      rejectionReason: (params.rejectionReason || '').slice(0, 300),
+      reviewedBy: params.reviewedBy.slice(0, 120),
+      walletNumber: (params.walletNumber || '').slice(0, 32),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeRegistrationRequestsFromCloud(options: {
+  asAdmin: boolean;
+  onData: (records: CloudRegistrationRecord[]) => void;
+}): () => void {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    return () => {};
+  }
+
+  let active = true;
+  let unsubscribeSnapshot: (() => void) | null = null;
+
+  const start = async () => {
+    const canListAll = options.asAdmin ? await isCurrentCloudAdmin() : false;
+    if (!active) return;
+
+    const q = canListAll
+      ? query(
+          collection(db, 'registration_requests'),
+          orderBy('createdAt', 'desc'),
+          limit(50)
+        )
+      : query(
+          collection(db, 'registration_requests'),
+          where('requesterUid', '==', user.uid),
+          limit(20)
+        );
+
+    unsubscribeSnapshot = onSnapshot(
+      q,
+      (snap) => {
+        const records: CloudRegistrationRecord[] = snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            email: String(data.email || ''),
+            displayName: String(data.displayName || ''),
+            nationalNumber: String(data.nationalNumber || ''),
+            city: String(data.city || ''),
+            birthDate: String(data.birthDate || ''),
+            gender: data.gender === 'أنثى' ? 'أنثى' : 'ذكر',
+            documentType: data.documentType === 'civil_extract' ? 'civil_extract' : 'id_card',
+            hasIdDocuments: Boolean(data.hasIdDocuments),
+            hasCivilDocuments: Boolean(data.hasCivilDocuments),
+            salt: String(data.salt || ''),
+            passwordHash: String(data.passwordHash || ''),
+            recoveryCodeSalt: String(data.recoveryCodeSalt || ''),
+            recoveryCodeHash: String(data.recoveryCodeHash || ''),
+            status:
+              data.status === 'مقبول'
+                ? 'مقبول'
+                : data.status === 'مرفوض'
+                ? 'مرفوض'
+                : 'قيد المراجعة',
+            rejectionReason: String(data.rejectionReason || ''),
+            reviewedBy: String(data.reviewedBy || ''),
+            walletNumber: String(data.walletNumber || ''),
+            createdAt: toIsoString(data.createdAt),
+          };
+        });
+        options.onData(records);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'registration_requests');
+      }
+    );
+  };
+
+  void start();
+
+  return () => {
+    active = false;
+    if (unsubscribeSnapshot) unsubscribeSnapshot();
+  };
 }

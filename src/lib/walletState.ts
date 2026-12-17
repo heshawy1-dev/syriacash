@@ -1660,6 +1660,167 @@ export function getPendingRegistrationRequests(
   return state.registrationRequests.filter((r) => r.status === 'قيد المراجعة');
 }
 
+export interface CloudRegistrationRecord {
+  id: string;
+  email: string;
+  displayName: string;
+  nationalNumber: string;
+  city: string;
+  birthDate: string;
+  gender: 'ذكر' | 'أنثى';
+  documentType: VerificationDocumentType;
+  hasIdDocuments: boolean;
+  hasCivilDocuments: boolean;
+  salt: string;
+  passwordHash: string;
+  recoveryCodeSalt: string;
+  recoveryCodeHash: string;
+  status: RegistrationRequestStatus;
+  rejectionReason?: string;
+  reviewedBy?: string;
+  walletNumber?: string;
+  createdAt: string;
+}
+
+/**
+ * Merges registration requests fetched from Firestore into local state.
+ * - Brings first-time user requests into the Owner/Admin panel across devices.
+ * - Preserves local document preview images when already present on the same device.
+ * - Activates newly approved accounts on the user's device once the Owner approves remotely.
+ */
+export function mergeCloudRegistrationRequests(
+  state: WalletStoreState,
+  cloudRequests: CloudRegistrationRecord[]
+): WalletStoreState {
+  if (cloudRequests.length === 0) return state;
+
+  let changed = false;
+  let nextAccounts = { ...state.accounts };
+  const byId = new Map<string, PendingRegistrationRequest>();
+  for (const localReq of state.registrationRequests) {
+    byId.set(localReq.id, localReq);
+  }
+
+  for (const cloudReq of cloudRequests) {
+    const normalizedEmail = normalizeEmail(cloudReq.email);
+    if (!normalizedEmail || normalizedEmail === OWNER_EMAIL) continue;
+
+    const existing = byId.get(cloudReq.id);
+    if (!existing) {
+      const localSameEmail = state.registrationRequests.find(
+        (r) => r.email === normalizedEmail
+      );
+      const mergedReq: PendingRegistrationRequest = {
+        id: cloudReq.id,
+        email: normalizedEmail,
+        displayName: cloudReq.displayName,
+        salt: cloudReq.salt,
+        passwordHash: cloudReq.passwordHash,
+        recoveryCodeSalt: cloudReq.recoveryCodeSalt,
+        recoveryCodeHash: cloudReq.recoveryCodeHash,
+        profile: {
+          ...(localSameEmail?.profile ?? {}),
+          fullName: cloudReq.displayName,
+          nationalNumber: cloudReq.nationalNumber,
+          city: cloudReq.city,
+          birthPlace: cloudReq.city,
+          birthDate: cloudReq.birthDate,
+          gender: cloudReq.gender,
+          documentType: cloudReq.documentType,
+        },
+        status: cloudReq.status,
+        rejectionReason: cloudReq.rejectionReason || undefined,
+        reviewedBy: cloudReq.reviewedBy || undefined,
+        createdAt: cloudReq.createdAt || new Date().toISOString(),
+      };
+      byId.set(cloudReq.id, mergedReq);
+      changed = true;
+    } else if (
+      cloudReq.status !== 'قيد المراجعة' &&
+      existing.status === 'قيد المراجعة'
+    ) {
+      byId.set(cloudReq.id, {
+        ...existing,
+        status: cloudReq.status,
+        rejectionReason: cloudReq.rejectionReason || existing.rejectionReason,
+        reviewedBy: cloudReq.reviewedBy || existing.reviewedBy,
+      });
+      changed = true;
+    }
+
+    if (cloudReq.status === 'مقبول' && !nextAccounts[normalizedEmail]) {
+      const walletNumber =
+        cloudReq.walletNumber && /^SC-[A-Z0-9\-]{4,24}$/.test(cloudReq.walletNumber)
+          ? cloudReq.walletNumber
+          : generateUniqueWalletNumber(nextAccounts);
+      const localReq = byId.get(cloudReq.id);
+      nextAccounts = {
+        ...nextAccounts,
+        [normalizedEmail]: {
+          email: normalizedEmail,
+          displayName: cloudReq.displayName,
+          walletNumber,
+          role: 'user',
+          verified: true,
+          onboardingCompleted: true,
+          balance: 0,
+          salt: cloudReq.salt,
+          passwordHash: cloudReq.passwordHash,
+          recoveryCodeSalt: cloudReq.recoveryCodeSalt,
+          recoveryCodeHash: cloudReq.recoveryCodeHash,
+          blocked: false,
+          identityStatus: 'حساب موثّق',
+          profile: localReq?.profile ?? {
+            fullName: cloudReq.displayName,
+            nationalNumber: cloudReq.nationalNumber,
+            city: cloudReq.city,
+            birthDate: cloudReq.birthDate,
+            gender: cloudReq.gender,
+            documentType: cloudReq.documentType,
+          },
+          createdAt: cloudReq.createdAt || new Date().toISOString(),
+        },
+      };
+      changed = true;
+    }
+  }
+
+  if (!changed) return state;
+
+  const mergedList = Array.from(byId.values()).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+
+  return {
+    ...state,
+    accounts: nextAccounts,
+    registrationRequests: mergedList,
+  };
+}
+
+/**
+ * Merges state updates persisted from another browser tab while keeping
+ * the active tab's signed-in session (`currentEmail`) intact.
+ */
+export function mergeCrossTabWalletState(
+  currentState: WalletStoreState,
+  incomingState: WalletStoreState
+): WalletStoreState {
+  const preservedEmail =
+    currentState.currentEmail &&
+    incomingState.accounts[currentState.currentEmail] &&
+    !incomingState.accounts[currentState.currentEmail].blocked
+      ? currentState.currentEmail
+      : currentState.currentEmail && currentState.accounts[currentState.currentEmail]
+      ? currentState.currentEmail
+      : null;
+
+  return {
+    ...incomingState,
+    currentEmail: preservedEmail,
+  };
+}
+
 /**
  * Automatic recovery is permanently disabled (Rules 3-4, 21-24).
  * Security codes are treated strictly like passwords and verified only by Management.

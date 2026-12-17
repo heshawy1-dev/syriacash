@@ -41,6 +41,7 @@ import {
   CompanyApiCategory,
   OnboardingPayload,
   SERVICE_OUT_OF_SERVICE_LABEL,
+  STORAGE_KEY,
   TelecomNetwork,
   UserIdentityProfile,
   WalletStoreState,
@@ -64,6 +65,8 @@ import {
   markAllNoticesRead,
   markDirectMessagesRead,
   markSupportTicketReviewedLocal,
+  mergeCloudRegistrationRequests,
+  mergeCrossTabWalletState,
   payBillLocal,
   publishAnnouncementLocal,
   rejectAccountRecoveryByAdmin,
@@ -85,17 +88,21 @@ import {
   transferFunds,
   unblockAccountLocal,
   updateRecoverySecurityCode,
+  verifyPersistedEnvelope,
 } from './lib/walletState';
 import {
   CLOUD_DATABASE_ID,
   CLOUD_PROJECT_ID,
   pushDirectMessageToCloud,
   pushRecoveryRequestToCloud,
+  pushRegistrationRequestToCloud,
   pushSupportTicketToCloud,
   signInWithFirebase,
   signOutFirebase,
   subscribeCloudAuth,
+  subscribeRegistrationRequestsFromCloud,
   syncWalletSnapshotToCloud,
+  updateRegistrationDecisionInCloud,
 } from './lib/firebase';
 type MainTab = 'home' | 'wallet' | 'services' | 'notifications' | 'more';
 
@@ -145,6 +152,31 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
+  const isModeratorSignedIn = canModerateUser(state);
+
+  useEffect(() => {
+    if (!cloudAuthReady || !cloudUserEmail) return;
+    const unsubscribe = subscribeRegistrationRequestsFromCloud({
+      asAdmin: isModeratorSignedIn,
+      onData: (records) => {
+        setState((prev) => mergeCloudRegistrationRequests(prev, records));
+      },
+    });
+    return () => unsubscribe();
+  }, [cloudAuthReady, cloudUserEmail, isModeratorSignedIn]);
+
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY || !event.newValue) return;
+      const verified = verifyPersistedEnvelope(event.newValue);
+      if (!verified.ok) return;
+      const hydrated = loadPersistedState();
+      setState((prev) => mergeCrossTabWalletState(prev, hydrated));
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
   useEffect(() => {
     savePersistedState(state);
   }, [state]);
@@ -182,6 +214,10 @@ export default function App() {
   }): { ok: boolean; message: string } => {
     const res = submitRegistrationRequest(state, params);
     setState(res.state);
+    const createdReq = res.state.registrationRequests[0];
+    if (res.ok && cloudAuthReady && cloudUserEmail && createdReq) {
+      void pushRegistrationRequestToCloud(createdReq).catch(() => {});
+    }
     const msg =
       res.message ??
       (res.ok
@@ -483,12 +519,31 @@ export default function App() {
   const handleApproveRegistration = (requestId: string) => {
     const res = approveRegistrationRequest(state, requestId);
     setState(res.state);
+    if (res.ok && cloudAuthReady && cloudUserEmail) {
+      const approvedReq = res.state.registrationRequests.find((r) => r.id === requestId);
+      const createdAccount = approvedReq ? res.state.accounts[approvedReq.email] : undefined;
+      void updateRegistrationDecisionInCloud({
+        requestId,
+        status: 'مقبول',
+        reviewedBy: approvedReq?.reviewedBy || 'مالك سوريا كاش',
+        walletNumber: createdAccount?.walletNumber || '',
+      }).catch(() => {});
+    }
     if (res.message) showToast(res.message, res.ok ? 'info' : 'error');
   };
 
   const handleRejectRegistration = (requestId: string, reason?: string) => {
     const res = rejectRegistrationRequest(state, requestId, reason);
     setState(res.state);
+    if (res.ok && cloudAuthReady && cloudUserEmail) {
+      const rejectedReq = res.state.registrationRequests.find((r) => r.id === requestId);
+      void updateRegistrationDecisionInCloud({
+        requestId,
+        status: 'مرفوض',
+        rejectionReason: rejectedReq?.rejectionReason || reason || '',
+        reviewedBy: rejectedReq?.reviewedBy || 'مالك سوريا كاش',
+      }).catch(() => {});
+    }
     if (res.message) showToast(res.message, res.ok ? 'info' : 'error');
   };
 
@@ -544,6 +599,8 @@ export default function App() {
           onSubmitRegistrationRequest={handleSubmitRegistrationRequest}
           onSubmitRecoveryRequest={handleSubmitRecoveryRequest}
           onSubmitGuestSupport={handleSubmitGuestSupport}
+          cloudConnectedEmail={cloudUserEmail}
+          onConnectFirebase={handleConnectFirebase}
         />
         {toast && (
           <ToastBanner

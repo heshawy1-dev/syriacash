@@ -8,6 +8,7 @@
 5. **Admin-Only Recovery & Terminal Lock**: `/recovery_requests/{requestId}` can only be read or resolved by admins and enforces terminal state locking (`existing().status == 'قيد المراجعة'`).
 6. **Direct Chat Role Integrity**: Users sending in `/direct_messages/{messageId}` must have `senderRole == 'user'`, `isDocumentRequest == false`, and `threadUserUid == request.auth.uid`.
 7. **PII & Balance Isolation**: `/cloud_wallets/{walletId}` restricts `get`/`list` to wallet owner or admin; regular users cannot self-verify (`verified: true`), inflate `balance`, or inject undeclared fields.
+8. **Registration Request Approval Lock**: `/registration_requests/{requestId}` allows verified users to create requests solely with `status == 'قيد المراجعة'` and `requesterUid == request.auth.uid`; only admins may read all requests or transition them once to `'مقبول'` or `'مرفوض'`.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Expected: PERMISSION_DENIED)
 1. **Unauthenticated Read**: `GET /cloud_wallets/u1` with `auth: null`.

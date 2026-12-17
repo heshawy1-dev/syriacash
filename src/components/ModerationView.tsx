@@ -427,6 +427,134 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
           </div>
         </section>
 
+        {/* Pending New Account Registration Requests (Prioritized First in Owner Panel) */}
+        <section
+          data-testid="registration-requests-section"
+          className="rounded-2xl border-2 border-[#008B45]/30 bg-white p-5 sm:p-6 lg:col-span-2"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <UserCheck className="h-5 w-5 text-[#008B45]" aria-hidden="true" />
+              <div>
+                <h3 className="font-display text-base font-extrabold text-[#003D28]">
+                  طلبات إنشاء الحسابات الجديدة (أول مرة) — قيد المراجعة ({pendingRequests.length})
+                </h3>
+                <p className="text-xs text-[#546B62]">
+                  يصل هنا كل طلب إنشاء حساب جديد من المستخدمين للمراجعة اليدوية من المالك ثم
+                  القبول أو الرفض قبل تفعيل الحساب.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {state.registrationRequests.length === 0 ? (
+            <p className="mt-4 rounded-xl bg-[#F7FAF8] px-4 py-5 text-center text-xs text-[#546B62]">
+              لا توجد طلبات إنشاء حسابات جديدة حالياً.
+            </p>
+          ) : (
+            <ul className="mt-4 divide-y divide-[#EEF3F1]">
+              {state.registrationRequests.map((req) => (
+                <li
+                  key={req.id}
+                  data-testid={`registration-request-${req.email}`}
+                  className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-extrabold text-[#13241D]">{req.displayName}</p>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-extrabold ${
+                          req.status === 'قيد المراجعة'
+                            ? 'bg-[#FFF7E8] text-[#B45309]'
+                            : req.status === 'مقبول'
+                            ? 'bg-[#ECFDF3] text-[#15803D]'
+                            : 'bg-[#FEF2F2] text-[#B91C1C]'
+                        }`}
+                      >
+                        {req.status === 'قيد المراجعة' && (
+                          <Clock className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        <span>{req.status}</span>
+                      </span>
+                    </div>
+                    <p className="font-mono text-xs text-[#546B62]" dir="ltr">
+                      {req.email}
+                    </p>
+                    <p className="text-xs text-[#425B52]">
+                      الرقم الوطني:{' '}
+                      <span className="font-mono font-semibold" dir="ltr">
+                        {req.profile.nationalNumber || '—'}
+                      </span>{' '}
+                      · المدينة: {req.profile.city || '—'} · المواليد: {req.profile.birthDate || '—'} ·{' '}
+                      {req.profile.gender || '—'}
+                    </p>
+                    <p className="text-[11px] text-[#6B8278]">
+                      الوثائق المرفقة:{' '}
+                      {[
+                        req.profile.idFrontImage && req.profile.idBackImage
+                          ? 'الهوية الشخصية (أمامي وخلفي)'
+                          : null,
+                        req.profile.civilExtractFrontImage && req.profile.civilExtractBackImage
+                          ? 'إخراج القيد (أمامي وخلفي)'
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' + ') ||
+                        (req.profile.documentType === 'civil_extract'
+                          ? 'إخراج القيد (طلب متزامن عبر السحابة)'
+                          : 'الهوية الشخصية (طلب متزامن عبر السحابة)')}{' '}
+                      · {formatDateTime(req.createdAt)}
+                    </p>
+                    {req.rejectionReason && (
+                      <p className="text-xs font-semibold text-[#B91C1C]">
+                        سبب الرفض: {req.rejectionReason}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      data-testid="review-registration-btn"
+                      onClick={() => {
+                        setRejectReason('');
+                        setReviewRequest(req);
+                      }}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#D4E2DC] bg-white px-3 py-1.5 text-xs font-bold text-[#003D28] hover:bg-[#F7FAF8]"
+                    >
+                      <Eye className="h-3.5 w-3.5 text-[#008B45]" aria-hidden="true" />
+                      <span>مراجعة البيانات والوثائق</span>
+                    </button>
+
+                    {req.status === 'قيد المراجعة' && (
+                      <>
+                        <button
+                          type="button"
+                          data-testid="approve-registration-btn"
+                          onClick={() => onApproveRegistration(req.id)}
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#008B45] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#007339]"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>الموافقة وتفعيل الحساب</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="reject-registration-btn"
+                          onClick={() => onRejectRegistration(req.id)}
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#E53935]/30 bg-[#FEF2F2] px-3 py-1.5 text-xs font-bold text-[#B91C1C] hover:bg-[#FEE2E2]"
+                        >
+                          <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>رفض</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
         {/* Admin-Held Login & Security Code Records + Admin-Only Account Recovery (Rules 1-4 & 21-24) */}
         <section
           data-testid="admin-recovery-section"
@@ -793,131 +921,6 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                 </div>
               </form>
             </div>
-          )}
-        </section>
-
-        {/* Pending New Account Registration Requests (Manual Admin Approval Required) */}
-        <section
-          data-testid="registration-requests-section"
-          className="rounded-2xl border border-[#CDE8D6] bg-white p-5 sm:p-6 lg:col-span-2"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <UserCheck className="h-5 w-5 text-[#008B45]" aria-hidden="true" />
-              <div>
-                <h3 className="font-display text-base font-extrabold text-[#003D28]">
-                  طلبات إنشاء الحسابات الجديدة — قيد المراجعة ({pendingRequests.length})
-                </h3>
-                <p className="text-xs text-[#546B62]">
-                  لا يتم تفعيل أي حساب جديد تلقائياً. راجع بيانات المستخدم وصور الهوية وإخراج القيد
-                  للتأكد من مطابقتها ثم اختر الموافقة أو الرفض.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {state.registrationRequests.length === 0 ? (
-            <p className="mt-4 rounded-xl bg-[#F7FAF8] px-4 py-5 text-center text-xs text-[#546B62]">
-              لا توجد طلبات إنشاء حسابات جديدة حالياً.
-            </p>
-          ) : (
-            <ul className="mt-4 divide-y divide-[#EEF3F1]">
-              {state.registrationRequests.map((req) => (
-                <li
-                  key={req.id}
-                  data-testid={`registration-request-${req.email}`}
-                  className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-extrabold text-[#13241D]">{req.displayName}</p>
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-extrabold ${
-                          req.status === 'قيد المراجعة'
-                            ? 'bg-[#FFF7E8] text-[#B45309]'
-                            : req.status === 'مقبول'
-                            ? 'bg-[#ECFDF3] text-[#15803D]'
-                            : 'bg-[#FEF2F2] text-[#B91C1C]'
-                        }`}
-                      >
-                        {req.status === 'قيد المراجعة' && (
-                          <Clock className="h-3 w-3" aria-hidden="true" />
-                        )}
-                        <span>{req.status}</span>
-                      </span>
-                    </div>
-                    <p className="font-mono text-xs text-[#546B62]" dir="ltr">
-                      {req.email}
-                    </p>
-                    <p className="text-xs text-[#425B52]">
-                      الرقم الوطني:{' '}
-                      <span className="font-mono font-semibold" dir="ltr">
-                        {req.profile.nationalNumber || '—'}
-                      </span>{' '}
-                      · المدينة: {req.profile.city || '—'} · المواليد: {req.profile.birthDate || '—'} ·{' '}
-                      {req.profile.gender || '—'}
-                    </p>
-                    <p className="text-[11px] text-[#6B8278]">
-                      الوثائق المرفقة:{' '}
-                      {[
-                        req.profile.idFrontImage && req.profile.idBackImage
-                          ? 'الهوية الشخصية (أمامي وخلفي)'
-                          : null,
-                        req.profile.civilExtractFrontImage && req.profile.civilExtractBackImage
-                          ? 'إخراج القيد (أمامي وخلفي)'
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' + ') || '—'}{' '}
-                      · {formatDateTime(req.createdAt)}
-                    </p>
-                    {req.rejectionReason && (
-                      <p className="text-xs font-semibold text-[#B91C1C]">
-                        سبب الرفض: {req.rejectionReason}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      data-testid="review-registration-btn"
-                      onClick={() => {
-                        setRejectReason('');
-                        setReviewRequest(req);
-                      }}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#D4E2DC] bg-white px-3 py-1.5 text-xs font-bold text-[#003D28] hover:bg-[#F7FAF8]"
-                    >
-                      <Eye className="h-3.5 w-3.5 text-[#008B45]" aria-hidden="true" />
-                      <span>مراجعة البيانات والوثائق</span>
-                    </button>
-
-                    {req.status === 'قيد المراجعة' && (
-                      <>
-                        <button
-                          type="button"
-                          data-testid="approve-registration-btn"
-                          onClick={() => onApproveRegistration(req.id)}
-                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#008B45] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#007339]"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>الموافقة وتفعيل الحساب</span>
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="reject-registration-btn"
-                          onClick={() => onRejectRegistration(req.id)}
-                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#E53935]/30 bg-[#FEF2F2] px-3 py-1.5 text-xs font-bold text-[#B91C1C] hover:bg-[#FEE2E2]"
-                        >
-                          <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>رفض</span>
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
           )}
         </section>
 

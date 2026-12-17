@@ -337,5 +337,126 @@ service cloud.firestore {
         ]);
       allow delete: if false;
     }
+
+    // 7. New User Registration Requests (/registration_requests/{requestId}) — Owner/Admin Approval Gate
+    function isValidRegistrationRequest(data) {
+      return data.keys().hasAll([
+          'requesterUid',
+          'email',
+          'displayName',
+          'nationalNumber',
+          'city',
+          'birthDate',
+          'gender',
+          'documentType',
+          'hasIdDocuments',
+          'hasCivilDocuments',
+          'salt',
+          'passwordHash',
+          'recoveryCodeSalt',
+          'recoveryCodeHash',
+          'status',
+          'rejectionReason',
+          'reviewedBy',
+          'walletNumber',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'requesterUid',
+          'email',
+          'displayName',
+          'nationalNumber',
+          'city',
+          'birthDate',
+          'gender',
+          'documentType',
+          'hasIdDocuments',
+          'hasCivilDocuments',
+          'salt',
+          'passwordHash',
+          'recoveryCodeSalt',
+          'recoveryCodeHash',
+          'status',
+          'rejectionReason',
+          'reviewedBy',
+          'walletNumber',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.requesterUid) &&
+        isValidEmail(data.email) &&
+        isNonEmptyString(data.displayName, 2, 120) &&
+        data.nationalNumber is string &&
+        data.nationalNumber.size() >= 6 &&
+        data.nationalNumber.size() <= 20 &&
+        data.nationalNumber.matches('^[0-9]+$') &&
+        isNonEmptyString(data.city, 2, 80) &&
+        isNonEmptyString(data.birthDate, 4, 20) &&
+        data.gender in ['ذكر', 'أنثى'] &&
+        data.documentType in ['id_card', 'civil_extract'] &&
+        data.hasIdDocuments is bool &&
+        data.hasCivilDocuments is bool &&
+        isNonEmptyString(data.salt, 16, 64) &&
+        isNonEmptyString(data.passwordHash, 32, 128) &&
+        isNonEmptyString(data.recoveryCodeSalt, 16, 64) &&
+        isNonEmptyString(data.recoveryCodeHash, 32, 128) &&
+        data.status in ['قيد المراجعة', 'مقبول', 'مرفوض'] &&
+        data.rejectionReason is string &&
+        data.rejectionReason.size() <= 300 &&
+        data.reviewedBy is string &&
+        data.reviewedBy.size() <= 120 &&
+        data.walletNumber is string &&
+        data.walletNumber.size() <= 32 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /registration_requests/{requestId} {
+      allow get: if isValidId(requestId) &&
+        isVerifiedUser() &&
+        (existing().requesterUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() &&
+        (existing().requesterUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(requestId) &&
+        isVerifiedUser() &&
+        isValidRegistrationRequest(incoming()) &&
+        incoming().requesterUid == request.auth.uid &&
+        incoming().status == 'قيد المراجعة' &&
+        incoming().rejectionReason == '' &&
+        incoming().reviewedBy == '' &&
+        incoming().walletNumber == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId) &&
+        isAdmin() &&
+        isValidRegistrationRequest(incoming()) &&
+        existing().status == 'قيد المراجعة' &&
+        incoming().status in ['مقبول', 'مرفوض'] &&
+        incoming().requesterUid == existing().requesterUid &&
+        incoming().email == existing().email &&
+        incoming().displayName == existing().displayName &&
+        incoming().nationalNumber == existing().nationalNumber &&
+        incoming().city == existing().city &&
+        incoming().birthDate == existing().birthDate &&
+        incoming().gender == existing().gender &&
+        incoming().documentType == existing().documentType &&
+        incoming().hasIdDocuments == existing().hasIdDocuments &&
+        incoming().hasCivilDocuments == existing().hasCivilDocuments &&
+        incoming().salt == existing().salt &&
+        incoming().passwordHash == existing().passwordHash &&
+        incoming().recoveryCodeSalt == existing().recoveryCodeSalt &&
+        incoming().recoveryCodeHash == existing().recoveryCodeHash &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'rejectionReason',
+          'reviewedBy',
+          'walletNumber',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
   }
 }

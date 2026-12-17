@@ -59,6 +59,8 @@ interface LoginViewProps {
     attachmentDataUrl?: string;
     attachmentName?: string;
   }) => { ok: boolean; message: string };
+  cloudConnectedEmail?: string | null;
+  onConnectFirebase?: () => void;
 }
 
 type RegisterStep = 'credentials' | 'onboarding-1' | 'onboarding-2' | 'pending-review';
@@ -70,6 +72,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
   onSubmitRegistrationRequest,
   onSubmitRecoveryRequest,
   onSubmitGuestSupport,
+  cloudConnectedEmail,
+  onConnectFirebase,
 }) => {
   const [registerMode, setRegisterMode] = useState(false);
   const [step, setStep] = useState<RegisterStep>('credentials');
@@ -1025,12 +1029,30 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
               <div className="rounded-2xl border border-[#CDE8D6] bg-[#F2FBF6] px-4 py-3 text-xs leading-relaxed text-[#003D28]">
                 <p className="font-bold">
-                  الموافقة الإدارية الإلزامية: يتم إرسال بياناتك وصور الوثائق مباشرةً إلى الإدارة
-                  لمراجعتها يدوياً والتحقق من مطابقتها. لن يتم تفعيل حسابك إلا بعد موافقة الإدارة.
+                  الموافقة الإدارية الإلزامية: يتم إرسال بياناتك وصور الوثائق مباشرةً إلى لوحة
+                  المالك لمراجعتها يدوياً ثم قبول الطلب أو رفضه. لن يتم تفعيل حسابك إلا بعد
+                  موافقة المالك.
                 </p>
-                <p className="mt-1 text-[11px] text-[#425B52]">
-                  تاريخ تقديم الطلب: {formatDateTime(accountCreatedAt)}
-                </p>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-[#425B52]">
+                    تاريخ تقديم الطلب: {formatDateTime(accountCreatedAt)}
+                  </p>
+                  {cloudConnectedEmail ? (
+                    <span className="rounded-lg bg-[#ECFDF3] px-2 py-0.5 text-[11px] font-bold text-[#15803D]">
+                      الإرسال السحابي للوحة المالك مفعّل
+                    </span>
+                  ) : (
+                    onConnectFirebase && (
+                      <button
+                        type="button"
+                        onClick={onConnectFirebase}
+                        className="rounded-lg border border-[#008B45]/30 bg-white px-2.5 py-1 text-[11px] font-bold text-[#003D28] hover:bg-[#EAF7F0]"
+                      >
+                        تفعيل الإرسال السحابي المباشر للمالك
+                      </button>
+                    )
+                  )}
+                </div>
               </div>
 
               <div className="flex gap-2.5 pt-1">

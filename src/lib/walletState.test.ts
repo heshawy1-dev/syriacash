@@ -38,6 +38,8 @@ import {
   markAllNoticesRead,
   markDirectMessagesRead,
   markSupportTicketReviewedLocal,
+  mergeCloudRegistrationRequests,
+  mergeCrossTabWalletState,
   parseSyriaCashWalletQr,
   payBillLocal,
   publishAnnouncementLocal,
@@ -710,4 +712,90 @@ test('direct two-way chat between Management and users & SHA-256 persistence tam
   if (!tamperedCheck.ok) {
     assert.equal(tamperedCheck.tampered, true);
   }
+});
+
+test('cloud and cross-tab registration sync brings first-time users to Owner panel and activates approved accounts', () => {
+  // User registers on Device A
+  const userDeviceInitial = createInitialState();
+  const userSub = submitRegistrationRequest(userDeviceInitial, {
+    email: 'noor@syriacash.app',
+    password: 'NoorPassword99',
+    onboarding: makeOnboarding({
+      firstName: 'نور',
+      fatherName: 'طارق',
+      surname: 'الزين',
+      motherName: 'هند',
+      nationalNumber: '03040506071',
+      recoverySecurityCode: '135790',
+    }),
+  });
+  assert.equal(userSub.ok, true);
+  const req = userSub.state.registrationRequests[0];
+
+  // Owner on Device B starts with empty registrationRequests and receives cloud record
+  let ownerState = loginAccount(createInitialState(), OWNER_EMAIL, OWNER_INITIAL_PASSWORD).state;
+  ownerState = mergeCloudRegistrationRequests(ownerState, [
+    {
+      id: req.id,
+      email: req.email,
+      displayName: req.displayName,
+      nationalNumber: req.profile.nationalNumber ?? '',
+      city: req.profile.city ?? 'دمشق',
+      birthDate: req.profile.birthDate ?? '1994-03-15',
+      gender: 'ذكر',
+      documentType: 'id_card',
+      hasIdDocuments: true,
+      hasCivilDocuments: false,
+      salt: req.salt,
+      passwordHash: req.passwordHash,
+      recoveryCodeSalt: req.recoveryCodeSalt,
+      recoveryCodeHash: req.recoveryCodeHash,
+      status: 'قيد المراجعة',
+      createdAt: req.createdAt,
+    },
+  ]);
+
+  assert.equal(getPendingRegistrationRequests(ownerState).length, 1);
+  assert.equal(ownerState.registrationRequests[0].email, 'noor@syriacash.app');
+
+  // Owner approves on Device B -> wallet number generated
+  const approvedOnOwner = approveRegistrationRequest(ownerState, req.id);
+  assert.equal(approvedOnOwner.ok, true);
+  const assignedWallet = approvedOnOwner.state.accounts['noor@syriacash.app'].walletNumber;
+  assert.ok(assignedWallet.startsWith('SC-'));
+
+  // Device A receives approved status via cloud -> account unlocks and can log in!
+  const userSynced = mergeCloudRegistrationRequests(userSub.state, [
+    {
+      id: req.id,
+      email: req.email,
+      displayName: req.displayName,
+      nationalNumber: req.profile.nationalNumber ?? '',
+      city: req.profile.city ?? 'دمشق',
+      birthDate: req.profile.birthDate ?? '1994-03-15',
+      gender: 'ذكر',
+      documentType: 'id_card',
+      hasIdDocuments: true,
+      hasCivilDocuments: false,
+      salt: req.salt,
+      passwordHash: req.passwordHash,
+      recoveryCodeSalt: req.recoveryCodeSalt,
+      recoveryCodeHash: req.recoveryCodeHash,
+      status: 'مقبول',
+      reviewedBy: 'مالك سوريا كاش',
+      walletNumber: assignedWallet,
+      createdAt: req.createdAt,
+    },
+  ]);
+  const userLogin = loginWithEmailAndPassword(userSynced, {
+    email: 'noor@syriacash.app',
+    password: 'NoorPassword99',
+  });
+  assert.equal(userLogin.ok, true);
+  assert.equal(getCurrentUser(userLogin.state)?.walletNumber, assignedWallet);
+
+  // Cross-tab merge preserves active Owner session while absorbing new registration requests
+  const crossMerged = mergeCrossTabWalletState(ownerState, userSub.state);
+  assert.equal(crossMerged.currentEmail, OWNER_EMAIL);
+  assert.equal(crossMerged.registrationRequests[0].email, 'noor@syriacash.app');
 });
